@@ -84,6 +84,88 @@ function _localMinMax(bins, window) {
   return { localMin, localMax };
 }
 
+/**
+ * The heatmap style's fills for one profile payload (the data point's
+ * fields, as above), as [{ i (bin), rgb, a (opacity) }] in draw order —
+ * the histogram's bands (plain or dual), then the wick map's, then the
+ * rejection / liquidity bands. The renderer draws these across the span;
+ * the aVWAP tool's developing view draws them per bar (avwap_replay.js).
+ */
+export function heatmapCells(d) {
+  const cells = [];
+  const {
+    lo, bs, bins, poc, vah, val, showHistogram, dualHistogram, heatmapEmphasis, heatmapOpacity,
+    heatmapContrast, heatmapLocality, nodeWindow, histogramGrayscale, directionalColor, dir,
+    wickUpper, wickLower, wickRgb, diffBins, diffPosRgb, diffNegRgb, diffColors, diffAlpha,
+    diffNegAlpha, diffAlphas, vaHide, pocBand, pocBandRgb, pocBandAlpha, dualHideLvn,
+  } = d;
+  if (lo == null || bs == null || !bins || !bins.length) return cells;
+  const maxBin = Math.max(...bins);
+  if (maxBin <= 0) return cells;
+  const heatCeiling = heatmapOpacity ?? 0.85;
+  const lvnEmphasis = heatmapEmphasis === 'lvn';
+  const rgb = directionalColor ? (dir === 'bull' ? RGB_BULL : RGB_BEAR)
+    : lvnEmphasis ? RGB_LVN_DEFAULT : RGB_DEFAULT;
+  const histRgb = histogramGrayscale ? RGB_GRAYSCALE : rgb;
+  const hasValueArea = val != null && vah != null;
+  if (showHistogram ?? true) {
+    const gamma = heatmapContrast ?? 2.0;
+    const locality = Math.min(1, Math.max(0, heatmapLocality ?? 0));
+    const { localMin, localMax } = locality > 0 ? _localMinMax(bins, nodeWindow ?? 2) : { localMin: null, localMax: null };
+    const intensityOf = (v, i, lvnMode = lvnEmphasis) => {
+      let hvnShare = v / maxBin;
+      if (locality > 0) {
+        const lMin = localMin[i], lMax = localMax[i];
+        const localShare = lMax > lMin ? (v - lMin) / (lMax - lMin) : hvnShare;
+        hvnShare = (1 - locality) * hvnShare + locality * localShare;
+      }
+      return Math.pow(lvnMode ? 1 - hvnShare : hvnShare, gamma);
+    };
+    const vaFactorOf = inVA => (lvnEmphasis || inVA) ? 1 : VA_DIM_FACTOR;
+    const pocI = pocBand != null && pocBandRgb ? Math.floor((pocBand - lo) / bs) : -1;
+    for (let i = 0; i < bins.length; i++) {
+      const v = bins[i];
+      if (dualHistogram) {
+        // Diverging: orange above half the POC's volume, indigo below.
+        const t = intensityOf(v, i, false);
+        if (dualHideLvn && t < 0.5) continue;
+        const c = t >= 0.5 ? (histogramGrayscale ? RGB_GRAYSCALE : RGB_DEFAULT) : RGB_LVN_DEFAULT;
+        cells.push({ i, rgb: c, a: Math.abs(t - 0.5) * 2 * heatCeiling });
+        continue;
+      }
+      if (v <= 0 && !lvnEmphasis) continue;
+      const priceLo = lo + i * bs, inVA = !hasValueArea || (priceLo + bs > val && priceLo < vah);
+      // vaHide: bands outside the value area dropped instead of dimmed.
+      if (vaHide && !inVA) continue;
+      if (i === pocI) cells.push({ i, rgb: pocBandRgb, a: pocBandAlpha ?? heatCeiling });
+      else cells.push({ i, rgb: histRgb, a: intensityOf(v, i) * heatCeiling * (vaHide ? 1 : vaFactorOf(inVA)) });
+    }
+  }
+  // Wick map: all wick weight per level, as opacity.
+  if (wickUpper && wickLower) {
+    let wMax = 0;
+    for (let i = 0; i < bins.length; i++) wMax = Math.max(wMax, wickUpper[i] + wickLower[i]);
+    const wRgb = wickRgb ?? RGB_GRAYSCALE;
+    if (wMax > 0) for (let i = 0; i < bins.length; i++) {
+      const w = wickUpper[i] + wickLower[i];
+      if (w > 0) cells.push({ i, rgb: wRgb, a: w / wMax * heatCeiling });
+    }
+  }
+  // Rejection vs acceptance / liquidity: |value| as opacity.
+  if (diffBins) {
+    let dMax = 0;
+    for (const x of diffBins) dMax = Math.max(dMax, Math.abs(x));
+    const a = diffAlpha ?? 0.45, aNeg = diffNegAlpha ?? a;
+    if (dMax > 0) for (let i = 0; i < diffBins.length; i++) {
+      const x = diffBins[i], own = diffColors?.[i];
+      if (!x || !(own || (x > 0 ? diffPosRgb : diffNegRgb))) continue;
+      const k = diffAlphas?.[i] != null ? diffAlphas[i] / a : !own && x < 0 ? aNeg / a : 1;
+      cells.push({ i, rgb: own || (x > 0 ? diffPosRgb : diffNegRgb), a: Math.abs(x) / dMax * heatCeiling * k });
+    }
+  }
+  return cells;
+}
+
 export class VolumeProfileRenderer {
   constructor() {
     this._data = null;
@@ -156,7 +238,18 @@ export class VolumeProfileRenderer {
       }
     };
 
-    if (showHistogram ?? true) {
+    // Heatmap style: every fill from heatmapCells, across the full span.
+    if (barStyle === 'heatmap') {
+      for (const { i, rgb: c, a } of heatmapCells(first.originalData)) {
+        const yLo = priceToCoordinate(lo + i * bs), yHi = priceToCoordinate(lo + (i + 1) * bs);
+        if (yLo == null || yHi == null) continue;
+        const top = Math.min(yLo, yHi) * vr, bottom = Math.max(yLo, yHi) * vr;
+        ctx.fillStyle = `rgba(${c},${a})`;
+        ctx.fillRect(x0, top, x1 - x0, Math.max(bottom - top, vr));
+      }
+    }
+
+    if ((showHistogram ?? true) && barStyle !== 'heatmap') {
       // Emphasis/contrast/locality shape both styles — 'heatmap' maps the
       // resulting intensity to opacity, 'bars' maps it to width. Same
       // per-bin number either way, so an 'lvn' bars profile and an 'lvn'
@@ -198,33 +291,7 @@ export class VolumeProfileRenderer {
       // dimming there would fight the whole point of this mode.
       const vaFactorOf = inVA => (lvnEmphasis || inVA) ? 1 : VA_DIM_FACTOR;
 
-      if (barStyle === 'heatmap') {
-        // Every bin spans the profile's full width; intensity is read from
-        // opacity instead of width. heatmapOpacity (its own control,
-        // separate from fillOpacity — bars has width to lean on, heatmap
-        // only has opacity) is the ceiling at the emphasized extreme.
-        const heatCeiling = heatmapOpacity ?? 0.85;
-        if (dualHistogram) {
-          // Diverging heatmap (the dual histogram's split as opacity):
-          // orange above half the POC's volume, indigo below, stronger the
-          // further from that midpoint.
-          forEachBin((v, top, bottom, inVA, i) => {
-            const t = intensityOf(v, i, false);
-            if (dualHideLvn && t < 0.5) return;   // the indigo side dropped
-            const c = t >= 0.5 ? (histogramGrayscale ? RGB_GRAYSCALE : RGB_DEFAULT) : RGB_LVN_DEFAULT;
-            ctx.fillStyle = `rgba(${c},${Math.abs(t - 0.5) * 2 * heatCeiling})`;
-            ctx.fillRect(x0, top, x1 - x0, Math.max(bottom - top, vr));
-          }, true);
-        } else forEachBin((v, top, bottom, inVA, i) => {
-          // vaHide: bands outside the value area dropped instead of dimmed;
-          // pocBand: the band holding that price in pocBandRgb.
-          if (vaHide && !inVA) return;
-          const isPocBand = pocBand != null && pocBandRgb && i === Math.floor((pocBand - lo) / bs);
-          const opacity = isPocBand ? (pocBandAlpha ?? heatCeiling) : intensityOf(v, i) * heatCeiling * (vaHide ? 1 : vaFactorOf(inVA));
-          ctx.fillStyle = `rgba(${isPocBand ? pocBandRgb : histRgb},${opacity})`;
-          ctx.fillRect(x0, top, x1 - x0, Math.max(bottom - top, vr));
-        }, lvnEmphasis);
-      } else if (dualHistogram) {
+      if (dualHistogram) {
         // HVN and LVN together as one diverging histogram. Overlaying both
         // from the anchor is mirror-symmetric about half the max width (LVN
         // width = max minus HVN width at locality 0 / contrast 1), so the
@@ -256,12 +323,11 @@ export class VolumeProfileRenderer {
     // Wick map (the in-chart profile's wick mode): per level, one bar of
     // all its wick weight (upper + lower) in wickRgb from the anchor —
     // longest = maxWidth.
-    if (wickUpper && wickLower) {
+    if (wickUpper && wickLower && barStyle !== 'heatmap') {
       let wMax = 0;
       for (let i = 0; i < bins.length; i++) wMax = Math.max(wMax, wickUpper[i] + wickLower[i]);
       if (wMax > 0) {
-        // Heatmap style: full-width bands, wick weight as opacity.
-        const heat = barStyle === 'heatmap', wRgb = wickRgb ?? RGB_GRAYSCALE;
+        const wRgb = wickRgb ?? RGB_GRAYSCALE;
         ctx.fillStyle = `rgba(${wRgb},${wickAlpha ?? 0.6})`;
         for (let i = 0; i < bins.length; i++) {
           const u = wickUpper[i], d = wickLower[i];
@@ -269,10 +335,7 @@ export class VolumeProfileRenderer {
           const yLo = priceToCoordinate(lo + i * bs), yHi = priceToCoordinate(lo + (i + 1) * bs);
           if (yLo == null || yHi == null) continue;
           const top = Math.min(yLo, yHi) * vr, h = Math.max(Math.abs(yLo - yHi) * vr, vr);
-          if (heat) {
-            ctx.fillStyle = `rgba(${wRgb},${(u + d) / wMax * (heatmapOpacity ?? 0.85)})`;
-            ctx.fillRect(x0, top, x1 - x0, h);
-          } else ctx.fillRect(x0, top, (u + d) / wMax * maxWidth, h);
+          ctx.fillRect(x0, top, (u + d) / wMax * maxWidth, h);
         }
       }
     }
@@ -284,7 +347,7 @@ export class VolumeProfileRenderer {
     // a level's color with its own rgb; diffNegAlpha (optional) gives the
     // negative bars their own opacity (scaled likewise in the heatmap);
     // diffAlphas (optional, per level) a level its own opacity.
-    if (diffBins) {
+    if (diffBins && barStyle !== 'heatmap') {
       let dMax = 0;
       for (const d of diffBins) dMax = Math.max(dMax, Math.abs(d));
       if (dMax > 0) {
@@ -296,13 +359,6 @@ export class VolumeProfileRenderer {
           const yLo = priceToCoordinate(lo + i * bs), yHi = priceToCoordinate(lo + (i + 1) * bs);
           if (yLo == null || yHi == null) continue;
           const top = Math.min(yLo, yHi) * vr, h = Math.max(Math.abs(yLo - yHi) * vr, vr);
-          if (barStyle === 'heatmap') {
-            // Heatmap style: full-width bands, |value| as opacity.
-            const k = diffAlphas?.[i] != null ? diffAlphas[i] / a : !own && d < 0 ? aNeg / a : 1;
-            ctx.fillStyle = `rgba(${own || (d > 0 ? diffPosRgb : diffNegRgb)},${Math.abs(d) / dMax * (heatmapOpacity ?? 0.85) * k})`;
-            ctx.fillRect(x0, top, x1 - x0, h);
-            continue;
-          }
           if (diffAlphas?.[i] != null) ctx.fillStyle = `rgba(${own || (d > 0 ? diffPosRgb : diffNegRgb)},${diffAlphas[i]})`;
           else ctx.fillStyle = own ? `rgba(${own},${a})` : d > 0 ? posFill : negFill;
           ctx.fillRect(x0, top, Math.abs(d) / dMax * maxWidth, h);

@@ -10,7 +10,7 @@
  * VWAP values use pre-built cumulative sum arrays so each value is O(1).
  */
 
-import { VolumeProfileSeries, RGB_DEFAULT as VP_RGB_DEFAULT, RGB_LVN_DEFAULT as VP_RGB_LVN } from './volume_profile_series.js';
+import { VolumeProfileSeries, heatmapCells, RGB_DEFAULT as VP_RGB_DEFAULT, RGB_LVN_DEFAULT as VP_RGB_LVN } from './volume_profile_series.js';
 
 // Default colours — match col_styles.py palette
 const C_PEAK   = 'rgba(239, 83, 80, 0.75)';   // red   — peaks
@@ -188,12 +188,40 @@ const SIGPROF_ATR         = 14;
 // only — sellers rejecting it); fully colored from SIGWICK_FULL away from ½.
 // Upper wicks piling up below the line read as resistance under fair value,
 // lower wicks above it as support over it. Opacity is still the total.
+// Click views: clicking a σ-space step (its line, or a drawn band — see
+// PROFILE_CLICK_LINE_PX) cycles entry.sigView (per anchor, reset to 0 on
+// every step change), 0 → 1 → 2 → 0:
+//   volume — all bands → value area (see SIGPROF_POC_RGB);
+//   wick map — monochrome (off-white by total wick weight) → the two-color
+//     split above → net imbalance (see IMB_*);
+//   rejection vs acceptance — monochrome → split by side → rejection +
+//     acceptance → detrended (see "Rejection vs acceptance click views"), 0 → … → 3 → 0.
+// Liquidity vs volume has no click views.
+// Shift+click toggles any step's developing view (see SigmaProfilePrimitive).
 // Seventh press: the σ-space rejection vs acceptance — the '<' profile's
 // rejection vs acceptance (DIFF_*) on those σ bins: D = the bin's share of
 // all wick weight − its share of all volume, cut to the rejection area
 // (filterRejectionArea). Only rejection (D > 0) is drawn, off-white by D,
 // the bins at or under DIFF_MIN_LENGTH of the largest faded to
 // DIFF_FADED_ALPHA — as the Ctrl+, heatmap's rejection mode.
+// Rejection vs acceptance click views (sigView): 1 split by side — the same
+// bins, cut and fades, colored by the bin's upper-wick share as the split
+// wick map (sigWickRgb): red where upper wicks did the rejecting
+// (resistance), teal where lower wicks did (support); 2 rejection +
+// acceptance — D unfiltered (no rejection-area cut, no fades), off-white
+// where D > 0 (pushed away), volume orange where D < 0 (accepted: bodies
+// trade there more than usual), opacity by |D| ÷ the largest |D| of either;
+// 3 detrended — drawn as 2, but each bin's wick fraction is measured against
+// its neighbourhood's instead of the whole profile's (see SIGDIFF_LOCAL_R).
+// Wick fraction naturally rises away from the line (wicks sit at candle
+// extremes, bodies near fair value), so against the whole profile the outer
+// bins lean rejection and the inner ones acceptance just from distance.
+// D_loc = (w_k − f_loc,k × v_k) ÷ W, f_loc,k = Σ w ÷ Σ v over the bins within
+// SIGDIFF_LOCAL_R of k (wick weight w, volume v = wick + body, W all wick
+// weight): rejection only where a bin is wick-heavier than the bins around
+// it. Zones wider than the window flatten in their middle; the ±SIGPROF_Z
+// edges have one-sided windows; D_loc doesn't sum to 0.
+const SIGDIFF_LOCAL_R = 10;   // bins (0.1σ each) each side: ±1σ
 // entry.sigMode: 'vol' | 'liq' | 'wick' | 'diff' — which σ-space step.
 // aVWAP fan — an aVWAP anchored at every candle across a span (hovered
 // candle → current bar, or a ','-marked range), each line growing to "now" or
@@ -373,6 +401,8 @@ const PROFILE_CLICK_PAD        = 4;
 // across the whole span, its value as opacity, up to MANUAL_HEAT_OPACITY
 // (kept low so candles read through it).
 const MANUAL_HEAT_OPACITY      = 0.5;
+// A click on a '<' profile or Ctrl+, heatmap in normal mode toggles its
+// value area; Shift+click its developing view (see ProfileDevPrimitive).
 // Clicking a paired profile cycles its display mode (see VP_MODE_*). LVN
 // mode: bars widest at the thinnest levels, POC moved to the deepest LVN,
 // profile + lines recolored indigo; see volume_profile.py's
@@ -872,26 +902,127 @@ function sigWickRgb(u) {
   return mid.map((c, q) => Math.round(c + (to[q] - c) * t)).join(',');
 }
 
+// Wick map, imbalance view (sigWickView 2): the net wick imbalance at each
+// σ distance, on one scale for both sides. Per bin N = upper − lower wick
+// weight (each wick weighted by its bar's volume × its share of the range, so
+// heavy-volume rejection counts for more): N > 0 resistance, pure
+// SIGWICK_UPPER_RGB; N < 0 support, pure SIGWICK_LOWER_RGB (no off-white
+// blend). Opacity = IMB_ALPHA_MAX × (|N| ÷ the largest |N| of either side)
+// ^ IMB_GAMMA — one shared scale, so a side with less imbalance is drawn
+// fainter and the support / resistance balance stays readable; the gamma
+// pushes the small imbalances down so the strongest stand out. Bins under
+// IMB_MIN of the largest are dropped. No yellow POC band here — it would
+// hide which side the level is.
+const IMB_MIN       = 0.05;
+const IMB_ALPHA_MAX = 0.8;
+const IMB_GAMMA     = 1.5;
+/** The imbalance view per bin (see IMB_*) from upper-wick and all-wick
+ * weight: { alpha (drawn opacity, 0 = not drawn), sign (+1 resistance,
+ * −1 support) }. */
+function sigWickImbalance(upW, wickW) {
+  const n = upW.length, N = Array.from(upW, (u, k) => 2 * u - wickW[k]);
+  const alpha = new Float64Array(n), sign = new Int8Array(n);
+  let maxAbs = 0;
+  for (const x of N) if (Math.abs(x) > maxAbs) maxAbs = Math.abs(x);
+  if (!(maxAbs > 0)) return { alpha, sign };
+  for (let k = 0; k < n; k++) {
+    const t = Math.abs(N[k]) / maxAbs;
+    if (t < IMB_MIN) continue;
+    alpha[k] = IMB_ALPHA_MAX * Math.pow(t, IMB_GAMMA);
+    sign[k] = Math.sign(N[k]);
+  }
+  return { alpha, sign };
+}
+
+// The POC band's color follows each step's own scheme (sigmaPocStyle): the
+// volume step keeps the classic yellow (SIGPROF_POC_RGB, SIGPROF_POC_ALPHA);
+// the others draw their POC bin in its own band's hue, made pure and solid
+// (SIGPROF_POC_OWN_ALPHA) — liquidity vs volume in its class color (usually
+// the liquidity-only yellow, as the '<' profile's POC), the monochrome wick
+// map and rejection vs acceptance pure white (as the '<' wick / rejection
+// peaks), the split wick map its side's full red / teal.
+const SIGPROF_POC_OWN_ALPHA = 0.8;
+const C_SIGPROF_POC_WHITE   = '255,255,255';
+/** { rgb, alpha } of a σ-space step's POC band at bin k (see SIGPROF_POC_OWN_ALPHA). */
+function sigmaPocStyle(mode, sp, k, view) {
+  if (mode === 'vol') return { rgb: SIGPROF_POC_RGB, alpha: SIGPROF_POC_ALPHA };
+  if (mode === 'liq' && sp.lv) return { rgb: LDIV_CLASS_RGB[sp.lv.cls[k]] ?? LDIV_POS_RGB, alpha: SIGPROF_POC_OWN_ALPHA };
+  if ((mode === 'wick' || mode === 'diff') && view === 1) {
+    const rgb = (sp.upShare[k] >= 0.5 ? SIGWICK_UPPER_RGB : SIGWICK_LOWER_RGB).join(',');
+    return { rgb, alpha: SIGPROF_POC_OWN_ALPHA };
+  }
+  return { rgb: C_SIGPROF_POC_WHITE, alpha: SIGPROF_POC_OWN_ALPHA };
+}
+
 /** The POC bin of a σ-space profile step (see SIGPROF_POC_ALPHA), or -1:
  * the busiest bin for 'vol'; the liquidity vs volume POC (the strongest
  * liquidity-only bin, as the '<' profile's) for 'liq', else its largest |D|;
  * the heaviest wick bin for 'wick'; the strongest rejection bin for 'diff'. */
-function sigmaPocBin(mode, sp) {
+function sigmaPocBin(mode, sp, view = 0) {
   if (mode === 'vol') return sp.va ? sp.va.poc : -1;
   if (mode === 'liq' && sp.lv?.pocK >= 0) return sp.lv.pocK;
-  const v = mode === 'liq' ? sp.lv?.D.map(Math.abs) : mode === 'wick' ? sp.wick : mode === 'diff' ? sp.D : null;
+  const v = mode === 'liq' ? sp.lv?.D.map(Math.abs) : mode === 'wick' ? sp.wick
+    : mode === 'diff' ? (view === 3 ? sp.Dloc : view === 2 ? sp.Dall : sp.D) : null;
   if (!v) return -1;
   let best = -1;
   for (let k = 0; k < v.length; k++) if (v[k] > 0 && (best < 0 || v[k] > v[best])) best = k;
   return best;
 }
 
+// Developing view (Shift+click on any aVWAP VP — a σ-space step, a '<'
+// profile or a Ctrl+, heatmap — toggles it, per profile; plain clicks still
+// cycle its click views): instead of one profile across the whole span,
+// each bar's column shows the profile as it stood at that bar — the same
+// step / mode, computed from the anchor up to that bar, in the colors of
+// the click view or mode it's in, scaled to that bar's own strongest level.
+// A level stays empty until its volume (or wicks, rejection, liquidity…)
+// first appears, so each band starts where that began, and the column's POC
+// (each step's / mode's own, in its own color) traces how it moved as the
+// profile built. Price-space profiles keep the final profile's price levels
+// and are drawn as heatmap columns (a '<' profile's bars can't show time).
+// Rows are cached per profile (entry._sigRows / entry._vpRows): a bar's
+// profile only depends on the bars up to it, so replay steps reuse them.
+
+/** How a σ-space step's bins are drawn for profile sp in entry e's click
+ * view (see sigView): cell(k) → [rgb, alpha] or null (not drawn). */
+function sigmaStyle(e, sp) {
+  const lv = sp.lv, wk = sp.wick, rd = sp.D, vw = e.sigView ?? 0;
+  const imb = wk && vw === 2 ? sp.imb : null, ra = rd && vw >= 2 ? (vw === 3 ? sp.Dloc : sp.Dall) : null;
+  const raMax = vw === 3 ? sp.maxAbsLoc : sp.maxAbs;
+  const valOf = k => (imb ? imb.alpha[k] : ra ? (raMax > 0 ? Math.abs(ra[k]) / raMax : 0)
+    : (lv ? Math.abs(lv.D[k]) : wk ? wk[k] : rd ? Math.max(0, rd[k]) : sp.bins[k]) / sp.max);
+  const rgbOf = k => (lv ? LDIV_CLASS_RGB[lv.cls[k]]
+    : imb ? (imb.sign[k] > 0 ? SIGWICK_UPPER_RGB : SIGWICK_LOWER_RGB).join(',')
+    : ra ? (ra[k] > 0 ? WICK_RGB : VP_RGB_DEFAULT)
+    : (wk || rd) && vw === 1 ? sigWickRgb(sp.upShare[k])
+    : wk || rd ? WICK_RGB : VP_RGB_DEFAULT);
+  const dimOf = k => (lv && lv.cls[k] === LDIV_VOL ? LDIV_DIM_ALPHA / LDIV_ALPHA : 1);
+  const alphaOf = k => (imb ? imb.alpha[k] : ra ? valOf(k) * SIGPROF_HEAT_ALPHA
+    : rd && rd[k] <= DIFF_MIN_LENGTH * sp.max ? DIFF_FADED_ALPHA
+    : valOf(k) * SIGPROF_HEAT_ALPHA * dimOf(k));
+  // Value-area view (see SIGPROF_POC_RGB): volume step, clicked.
+  const va = e.sigMode === 'vol' && vw === 1 ? sp.va : null;
+  // The step's POC bin, always highlighted (see SIGPROF_POC_ALPHA) —
+  // except in the wick map's imbalance view (see IMB_*).
+  const poc = imb ? -1 : sigmaPocBin(e.sigMode, sp, vw);
+  const pocSt = poc >= 0 ? sigmaPocStyle(e.sigMode, sp, poc, vw) : null;
+  const cell = k => {
+    if (!(valOf(k) > 0) || (va && (k < va.lo || k > va.hi))) return null;
+    if (k === poc) return [pocSt.rgb, pocSt.alpha];
+    const rgb = rgbOf(k);
+    return rgb ? [rgb, alphaOf(k)] : null;
+  };
+  return { cell };
+}
+
 // The σ-space volume profile of a '.' / Shift+. anchor (see SIGPROF_*):
 // entry._sigProf = { bins, zMin, step, max } and entry._sigma (the line's
-// per-bar mean / σ), up to entry._toIdx; under the candles.
+// per-bar mean / σ), up to entry._toIdx; under the candles. With
+// entry.sigDev, the developing view (see above) from engine._sigmaRow.
 class SigmaProfilePrimitive {
-  constructor(entry) {
+  constructor(entry, engine) {
     this._entry = entry;
+    this._engine = engine;
     const renderer = { draw: target => this._draw(target) };
     this._views = [{ renderer: () => renderer, zOrder: () => 'bottom' }];
   }
@@ -900,23 +1031,30 @@ class SigmaProfilePrimitive {
   paneViews() { return this._views; }
   update() { this._request?.(); }
 
+  /** The profile drawn at bar i: the developing row, or the whole span's. */
+  _profileAt(i) {
+    const e = this._entry;
+    return e.sigDev ? this._engine._sigmaRow(e, i) : e._sigProf;
+  }
+
   /** What a click at chart-local (x, y) hits, as last drawn (see
    * PROFILE_CLICK_LINE_PX): { lineDist (px from the line, at the nearest bar),
-   * strength (the band's drawn opacity there, 0 outside the value area) },
+   * strength (the band's drawn opacity there, 0 where none is drawn) },
    * or null off the profile's bars. */
   probe(x, y) {
-    const cols = this._cols, sp = this._entry._sigProf;
-    if (!cols?.length || !sp || !this._series) return null;
+    const cols = this._cols;
+    if (!cols?.length || !this._series) return null;
     let best = null;
     for (const c of cols) if (!best || Math.abs(c[0] - x) < Math.abs(best[0] - x)) best = c;
     if (Math.abs(best[0] - x) > Math.max(PROFILE_CLICK_PAD, this._halfBar ?? 0)) return null;
-    const [, m, d] = best, toY = priceToYFn(this._series);
+    const [, m, d, i] = best, toY = priceToYFn(this._series);
     const lineDist = Math.abs(y - toY(m));
-    const price = this._series.coordinateToPrice(y), va = sp.va;
+    const price = this._series.coordinateToPrice(y), sp = this._profileAt(i);
     let strength = 0;
-    if (price != null && va && sp.max > 0) {
+    if (price != null && sp && sp.max > 0) {
       const k = Math.floor(((price - m) / d - sp.zMin) / sp.step);
-      if (k >= va.lo && k <= va.hi) strength = sp.bins[k] / sp.max * SIGPROF_HEAT_ALPHA;
+      const c = k >= 0 && k < sp.bins.length ? sigmaStyle(this._entry, sp).cell(k) : null;
+      strength = c ? c[1] : 0;
     }
     return { lineDist, strength };
   }
@@ -925,52 +1063,93 @@ class SigmaProfilePrimitive {
     this._cols = null;
     const e = this._entry, sp = e._sigProf, sg = e._sigma;
     if (!this._chart || !this._series || !sp || !sg || !(sp.max > 0) || e._toIdx == null) return;
-    // Per bin: value (0 … 1 of the largest) and rgb + opacity scale — volume
-    // orange for the plain profile; the class colors for liquidity vs volume.
-    // Off-white by wick weight for the wick map; off-white by D, rejection
-    // only, short bins faded, for rejection vs acceptance.
-    const lv = sp.lv, wk = sp.wick, rd = sp.D;
-    const valOf = k => (lv ? Math.abs(lv.D[k]) : wk ? wk[k] : rd ? Math.max(0, rd[k]) : sp.bins[k]) / sp.max;
-    const rgbOf = k => (lv ? LDIV_CLASS_RGB[lv.cls[k]] : wk ? sigWickRgb(sp.upShare[k]) : rd ? WICK_RGB : VP_RGB_DEFAULT);
-    const dimOf = k => (lv && lv.cls[k] === LDIV_VOL ? LDIV_DIM_ALPHA / LDIV_ALPHA : 1);
-    const alphaOf = k => (rd && rd[k] <= DIFF_MIN_LENGTH * sp.max ? DIFF_FADED_ALPHA
-      : valOf(k) * SIGPROF_HEAT_ALPHA * dimOf(k));
     const ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
     if (!range) return;
     const from = Math.max(e.anchorIdx, Math.floor(range.from) - 1), to = Math.min(e._toIdx, Math.ceil(range.to) + 1);
     const toY = priceToYFn(this._series);
-    // Per visible bar: x, line, σ.
+    // Per visible bar: x, line, σ, bar index.
     const cols = [];
     for (let i = from; i <= to; i++) {
       const x = ts.logicalToCoordinate(i), m = sg.mean(i), d = sg.sd(i);
-      if (x != null && !Number.isNaN(m) && d > 0) cols.push([x, m, d]);
+      if (x != null && !Number.isNaN(m) && d > 0) cols.push([x, m, d, i]);
     }
-    const nb = sp.bins.length;
-    // The outermost drawn bins — the fill's vertical extent at each bar.
-    let kLo = -1, kHi = -1;
-    for (let k = 0; k < nb; k++) if (valOf(k) > 0 && rgbOf(k)) { if (kLo < 0) kLo = k; kHi = k; }
-    if (kLo < 0) return;
     this._halfBar = ts.options().barSpacing / 2;
     this._cols = cols;
-    // Value-area view (see SIGPROF_POC_RGB): volume step, clicked.
-    const va = e.sigMode === 'vol' && e.sigVaShown ? sp.va : null;
-    // The step's POC bin, always highlighted (see SIGPROF_POC_ALPHA).
-    const poc = sigmaPocBin(e.sigMode, sp);
+    if (cols.length < 2) return;
+    const nb = sp.bins.length;
     target.useMediaCoordinateSpace(({ context: ctx }) => {
+      if (e.sigDev) {
+        // Developing: per pair of bars, one quad per bin, in the later bar's row.
+        for (let j = 1; j < cols.length; j++) {
+          const [xa, ma, da] = cols[j - 1], [xb, mb, db, i] = cols[j];
+          const row = this._engine._sigmaRow(e, i);
+          if (!row || !(row.max > 0)) continue;
+          const st = sigmaStyle(e, row);
+          for (let k = 0; k < nb; k++) {
+            const c = st.cell(k);
+            if (!c) continue;
+            const z0 = sp.zMin + k * sp.step, z1 = z0 + sp.step;
+            ctx.beginPath();
+            ctx.moveTo(xa, toY(ma + z1 * da)); ctx.lineTo(xb, toY(mb + z1 * db));
+            ctx.lineTo(xb, toY(mb + z0 * db)); ctx.lineTo(xa, toY(ma + z0 * da));
+            ctx.closePath();
+            ctx.fillStyle = `rgba(${c[0]},${c[1].toFixed(3)})`;
+            ctx.fill();
+          }
+        }
+        return;
+      }
       // Heatmap cloud: one band per bin, following the line.
-      if (cols.length >= 2) {
-        for (let k = 0; k < nb; k++) {
-          const v = valOf(k), rgb = rgbOf(k);
-          if (!(v > 0) || !rgb) continue;
-          if (va && (k < va.lo || k > va.hi)) continue;
-          const z0 = sp.zMin + k * sp.step, z1 = z0 + sp.step;
-          const path = new Path2D();
-          cols.forEach(([x, m, d], j) => (j ? path.lineTo(x, toY(m + z1 * d)) : path.moveTo(x, toY(m + z1 * d))));
-          for (let j = cols.length - 1; j >= 0; j--) { const [x, m, d] = cols[j]; path.lineTo(x, toY(m + z0 * d)); }
-          path.closePath();
-          ctx.fillStyle = k === poc ? `rgba(${SIGPROF_POC_RGB},${SIGPROF_POC_ALPHA})`
-            : `rgba(${rgb},${alphaOf(k).toFixed(3)})`;
-          ctx.fill(path);
+      const st = sigmaStyle(e, sp);
+      for (let k = 0; k < nb; k++) {
+        const c = st.cell(k);
+        if (!c) continue;
+        const z0 = sp.zMin + k * sp.step, z1 = z0 + sp.step;
+        const path = new Path2D();
+        cols.forEach(([x, m, d], j) => (j ? path.lineTo(x, toY(m + z1 * d)) : path.moveTo(x, toY(m + z1 * d))));
+        for (let j = cols.length - 1; j >= 0; j--) { const [x, m, d] = cols[j]; path.lineTo(x, toY(m + z0 * d)); }
+        path.closePath();
+        ctx.fillStyle = `rgba(${c[0]},${c[1].toFixed(3)})`;
+        ctx.fill(path);
+      }
+    });
+  }
+}
+
+// A '<' profile's or Ctrl+, heatmap's developing view (see above):
+// entry._vpDev = { lo, bs, nb } (the final profile's price levels), each bar's
+// column from engine._vpRow — heatmap cells ({ i, rgb, a }) — up to
+// entry._toIdx; under the candles.
+class ProfileDevPrimitive {
+  constructor(entry, engine) {
+    this._entry = entry;
+    this._engine = engine;
+    const renderer = { draw: target => this._draw(target) };
+    this._views = [{ renderer: () => renderer, zOrder: () => 'bottom' }];
+  }
+  attached({ chart, series, requestUpdate }) { this._chart = chart; this._series = series; this._request = requestUpdate; }
+  detached() { this._chart = this._series = this._request = null; }
+  paneViews() { return this._views; }
+  update() { this._request?.(); }
+
+  _draw(target) {
+    const e = this._entry, hd = e._vpDev;
+    if (!this._chart || !this._series || !hd || e._toIdx == null) return;
+    const ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    const from = Math.max(e.anchorIdx, Math.floor(range.from) - 1), to = Math.min(e._toIdx, Math.ceil(range.to) + 1);
+    const half = ts.options().barSpacing / 2, toY = priceToYFn(this._series);
+    const ys = Array.from({ length: hd.nb + 1 }, (_, k) => toY(hd.lo + k * hd.bs));
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      for (let i = from; i <= to; i++) {
+        const x = ts.logicalToCoordinate(i);
+        const cells = x == null ? null : this._engine._vpRow(e, i);
+        if (!cells) continue;
+        for (const { i: k, rgb, a } of cells) {
+          if (!(a > 0) || k < 0 || k >= hd.nb) continue;
+          const y0 = Math.min(ys[k], ys[k + 1]), y1 = Math.max(ys[k], ys[k + 1]);
+          ctx.fillStyle = `rgba(${rgb},${a.toFixed(3)})`;
+          ctx.fillRect(x - half, y0, 2 * half, Math.max(1, y1 - y0));
         }
       }
     });
@@ -1505,17 +1684,20 @@ export class DynamicVWAPEngine {
    * instead of a fresh numpy slice. Returns null if the range has no real
    * volume to build a histogram from.
    */
-  _vpHistogram(anchorIdx, toIdx, numBins) {
-    let priceMin = Infinity, priceMax = -Infinity;
+  _vpHistogram(anchorIdx, toIdx, numBins, grid = null) {
+    let priceMin = Infinity, priceMax = -Infinity, any = false;
     for (let i = anchorIdx; i <= toIdx; i++) {
       if (this._volumes[i] > 0) {
+        any = true;
         if (this._lows[i]  < priceMin) priceMin = this._lows[i];
         if (this._highs[i] > priceMax) priceMax = this._highs[i];
       }
     }
-    if (!Number.isFinite(priceMin) || priceMax <= priceMin) return null;
+    // grid ({ priceMin, binSize }): fixed price levels (a developing row's).
+    if (grid) { if (!any) return null; priceMin = grid.priceMin; }
+    else if (!Number.isFinite(priceMin) || priceMax <= priceMin) return null;
 
-    const binSize = (priceMax - priceMin) / numBins;
+    const binSize = grid ? grid.binSize : (priceMax - priceMin) / numBins;
     const bins = new Float64Array(numBins);
     for (let i = anchorIdx; i <= toIdx; i++) {
       const vol = this._volumes[i];
@@ -1685,8 +1867,8 @@ export class DynamicVWAPEngine {
   /** Build the {lo, bs, bins, ...} payload VolumeProfileSeries expects, or
    * null if there's no real volume in [anchorIdx, toIdx] yet to show. lvn
    * switches it to LVN emphasis (see MANUAL_VP_LVN_LOCALITY). */
-  _vpPayload(anchorIdx, toIdx, lvn = false, wick = false, diff = false, liq = false, ldiv = false) {
-    const hist = this._vpHistogram(anchorIdx, toIdx, MANUAL_VP_NUM_BINS);
+  _vpPayload(anchorIdx, toIdx, lvn = false, wick = false, diff = false, liq = false, ldiv = false, grid = null) {
+    const hist = this._vpHistogram(anchorIdx, toIdx, MANUAL_VP_NUM_BINS, grid);
     if (!hist) return null;
     const { priceMin, binSize, bins } = hist;
     // The off-white modes' own POC: the middle of their heaviest level (drawn off-white).
@@ -2197,25 +2379,41 @@ export class DynamicVWAPEngine {
     entry.shape = false;
     entry.sigProf = true;
     entry.sigMode = 'vol';
+    entry.sigView = 0;
     entry.vwap.applyOptions({ color: entry.avgOnly ? C_AVG_ANCHOR : C_MANUAL });
-    entry.sigPrim = new SigmaProfilePrimitive(entry);
+    entry.sigPrim = new SigmaProfilePrimitive(entry, this);
     entry.vwap.attachPrimitive(entry.sigPrim);
     this._renderManualEntry(entry.anchorIdx, entry);
   }
 
-  /** A click at chart-local (x, y) on a σ-space volume profile or a '<' /
-   * Ctrl+, profile in normal mode: picks one (see PROFILE_CLICK_LINE_PX) and toggles
-   * its value-area view. True if one was hit. */
-  toggleProfileAt(x, y) {
+  /** A click at chart-local (x, y) on a σ-space profile or a '<' / Ctrl+,
+   * profile: picks one (see PROFILE_CLICK_LINE_PX) and cycles its click view
+   * (σ-space steps, see sigView), toggles its value area ('<' / Ctrl+,
+   * normal) or its indigo levels (Ctrl+, both). With shift, any mode / step
+   * and toggles its developing view instead (see SigmaProfilePrimitive).
+   * True if one was hit. */
+  toggleProfileAt(x, y, shift = false) {
     const ts = this._chart.timeScale(), P = PROFILE_CLICK_PAD;
     const hits = [];   // { entry, lineDist, strength, order }
     this._manualOrder.forEach((id, order) => {
       const entry = typeof id === 'string' ? this._manualSeries[id] : null;
       if (!entry) return;
       if (entry.sigPrim) {
-        // Only the volume step has a value area to toggle.
-        const h = entry.sigMode === 'vol' ? entry.sigPrim.probe(x, y) : null;
+        // Every step but liquidity vs volume cycles its click views (see sigView).
+        const h = shift || entry.sigMode !== 'liq' ? entry.sigPrim.probe(x, y) : null;
         if (h) hits.push({ entry, order, ...h });
+        return;
+      }
+      if (shift) {
+        // Any '<' / Ctrl+, profile: inside its span and price range.
+        const sp = entry.profile ? entry._vpSpan : null;
+        if (!sp) return;
+        const sx0 = ts.logicalToCoordinate(sp.from), sx1 = ts.logicalToCoordinate(sp.to) ?? ts.width();
+        const price = entry.profile.coordinateToPrice(y);
+        if (sx0 == null || x < sx0 - P || x > sx1 + P || price == null) return;
+        const k = Math.floor((price - sp.lo) / sp.bs);
+        if (k < 0 || k >= sp.bins.length) return;
+        hits.push({ entry, order, lineDist: Infinity, strength: Math.max(1e-3, sp.bins[k] / sp.max * MANUAL_HEAT_OPACITY) });
         return;
       }
       const b = entry._vpHit;
@@ -2240,7 +2438,7 @@ export class DynamicVWAPEngine {
           const t = k >= 0 && k < b.bins.length ? b.bins[k] / b.max : NaN;
           if (t >= 0.5 || (t < 0.5 && !entry.lvnHidden)) strength = Math.abs(t - 0.5) * 2 * MANUAL_HEAT_OPACITY;
         } else if (k >= b.vaLo && k <= b.vaHi) {
-          if (entry.heat) strength = b.bins[k] / b.max * MANUAL_HEAT_OPACITY;
+          if (entry.heat || entry.vpDev) strength = b.bins[k] / b.max * MANUAL_HEAT_OPACITY;
           else if (x <= x0 + b.bins[k] / b.max * MANUAL_VP_HIT_WIDTH * (x1 - x0) + P) strength = MANUAL_VP_FILL_OPACITY;
         }
       }
@@ -2252,8 +2450,13 @@ export class DynamicVWAPEngine {
       : hits.filter(h => h.strength > 0).reduce((p, q) => (!p || q.strength > p.strength || (q.strength === p.strength && q.order > p.order) ? q : p), null);
     if (!pick) return false;
     const entry = pick.entry;
+    if (shift) {
+      if (entry.sigPrim) { entry.sigDev = !entry.sigDev; entry.sigPrim.update(); }
+      else { entry.vpDev = !entry.vpDev; this._renderManualEntry(entry.anchorIdx, entry); }
+      return true;
+    }
     if (entry.sigPrim) {
-      entry.sigVaShown = !entry.sigVaShown;
+      entry.sigView = ((entry.sigView ?? 0) + 1) % ({ vol: 2, diff: 4 }[entry.sigMode] ?? 3);
       entry.sigPrim.update();
     } else if (entry._vpHit?.both) {
       entry.lvnHidden = !entry.lvnHidden;
@@ -2281,8 +2484,21 @@ export class DynamicVWAPEngine {
     const next = { vol: 'liq', liq: 'wick', wick: 'diff' }[entry.sigMode];
     if (!next) return false;
     entry.sigMode = next;
+    entry.sigView = 0;
     this._renderManualEntry(entry.anchorIdx, entry);
     return true;
+  }
+
+  /** The developing view's row for bar i (see SigmaProfilePrimitive): the
+   * step's σ-space profile of [anchorIdx, i], cached per step and data. */
+  _sigmaRow(entry, i) {
+    if (i < entry.anchorIdx) return null;
+    if (entry._sigRowsKey !== entry.sigMode || entry._sigRowsBars !== this._bars) {
+      entry._sigRows = new Map(); entry._sigRowsKey = entry.sigMode; entry._sigRowsBars = this._bars;
+    }
+    let sp = entry._sigRows.get(i);
+    if (sp === undefined) { sp = this._sigmaProfile(entry, entry.anchorIdx, i); entry._sigRows.set(i, sp); }
+    return sp;
   }
 
   /** The σ-space volume profile of [anchorIdx, toIdx] around entry._sigma
@@ -2348,16 +2564,32 @@ export class DynamicVWAPEngine {
       for (const w of wickW) if (w > wmax) wmax = w;
       // Upper-wick share per bin, for the two-color split (see SIGWICK_*).
       const upShare = Array.from(wickW, (w, k) => (w > 0 ? upW[k] / w : 0.5));
-      return { bins, zMin, step: SIGPROF_STEP, max: wmax, wick: wickW, upShare, va };
+      return { bins, zMin, step: SIGPROF_STEP, max: wmax, wick: wickW, upShare, imb: sigWickImbalance(upW, wickW), va };
     }
     if (entry.sigMode === 'diff') {
       // As _rejectionBins: total from the same split, so D sums to 0 before the cut.
       let W = 0, V = 0;
       for (let k = 0; k < nb; k++) { W += wickW[k]; V += wickW[k] + bodyW[k]; }
-      const D = filterRejectionArea(Array.from(wickW, (w, k) => (W > 0 ? w / W : 0) - (V > 0 ? (w + bodyW[k]) / V : 0)));
-      let dmax = 0;
+      const Dall = Array.from(wickW, (w, k) => (W > 0 ? w / W : 0) - (V > 0 ? (w + bodyW[k]) / V : 0));
+      const D = filterRejectionArea(Dall.slice());
+      let dmax = 0, maxAbs = 0;
       for (const x of D) if (x > dmax) dmax = x;
-      return { bins, zMin, step: SIGPROF_STEP, max: dmax, D, va };
+      for (const x of Dall) if (Math.abs(x) > maxAbs) maxAbs = Math.abs(x);
+      // Detrended (see SIGDIFF_LOCAL_R): each bin against its neighbourhood.
+      const Dloc = new Array(nb).fill(0);
+      let maxAbsLoc = 0;
+      if (W > 0) {
+        for (let k = 0; k < nb; k++) {
+          let sw = 0, sv = 0;
+          for (let j = Math.max(0, k - SIGDIFF_LOCAL_R); j <= Math.min(nb - 1, k + SIGDIFF_LOCAL_R); j++) { sw += wickW[j]; sv += wickW[j] + bodyW[j]; }
+          if (!(sv > 0)) continue;
+          Dloc[k] = (wickW[k] - sw / sv * (wickW[k] + bodyW[k])) / W;
+          if (Math.abs(Dloc[k]) > maxAbsLoc) maxAbsLoc = Math.abs(Dloc[k]);
+        }
+      }
+      // Upper-wick share per bin, for the split-by-side view (see "Rejection vs acceptance click views").
+      const upShare = Array.from(wickW, (w, k) => (w > 0 ? upW[k] / w : 0.5));
+      return { bins, zMin, step: SIGPROF_STEP, max: dmax, D, Dall, maxAbs, Dloc, maxAbsLoc, upShare, va };
     }
     if (!liq) return { bins, zMin, step: SIGPROF_STEP, max, va };
     const mean = lW > 0 ? lSum / lW : 0, prior = LIQ_PRIOR_VISITS * SIGPROF_STEP;
@@ -3363,6 +3595,118 @@ export class DynamicVWAPEngine {
    * freezes there instead of continuing to extend to "now" like a plain
    * (unranged) manual anchor does. Called from reveal()'s main loop.
    */
+  /** Mode / click-view adjustments to a '<' / Ctrl+, payload before it's
+   * drawn — shared by the profile and its developing rows. asHeat: drawn as
+   * a heatmap (Ctrl+, or a developing row). Returns the normal / 'both'
+   * profile's { poc, vah, val } (for clicks), else null. */
+  _styleVpPayload(entry, payload, asHeat) {
+    if (entry.vpMode === VP_MODE_BOTH) {
+      payload.dualHistogram = true;
+    } else if (entry.vpMode === VP_MODE_CONNECT) {
+      // Connected: no histogram and no floating POC lines — the aVWAPs
+      // (ProfileLinePrimitive) carry the profile, POC marked yellow.
+      payload.showHistogram = false;
+      payload.poc = null;
+    }
+    // POC lines only where they read as one clear level: the normal and
+    // the liquidity profiles. Elsewhere (LVN, both, wick map, rejection,
+    // liquidity vs volume) they cluttered the chart more than they helped.
+    if (entry.vpMode !== VP_MODE_NORMAL && entry.vpMode !== VP_MODE_LIQ) {
+      payload.poc = null;
+      payload.lvnPoc = null;
+    }
+    const { lo, bs, bins } = payload;
+    let pv = null;
+    if (entry.vpMode === VP_MODE_NORMAL) {
+      // Normal mode: the value area, drawn once clicked.
+      pv = this._vpPocValueArea(lo, bs, bins, MANUAL_VP_VALUE_AREA_PCT);
+      if (entry.vaShown) {
+        payload.vah = pv.vah; payload.val = pv.val;
+        // Heatmap: as the σ-space profile's value-area view.
+        if (asHeat) Object.assign(payload, { vaHide: true, pocBand: pv.poc, pocBandRgb: SIGPROF_POC_RGB, pocBandAlpha: SIGPROF_POC_ALPHA });
+      }
+    } else if (entry.vpMode === VP_MODE_BOTH && asHeat) {
+      // Ctrl+, 'both': clicked, only the orange levels (see SIGPROF_POC_ALPHA's note).
+      pv = this._vpPocValueArea(lo, bs, bins, MANUAL_VP_VALUE_AREA_PCT);
+      if (entry.lvnHidden) payload.dualHideLvn = true;
+    }
+    if (asHeat) {
+      // Ctrl+, — the same mode as a heatmap: full-width bands, value as
+      // opacity; no POC lines (the bands themselves show the peaks).
+      payload.barStyle = 'heatmap';
+      payload.heatmapOpacity = MANUAL_HEAT_OPACITY;
+      payload.poc = null;
+      payload.lvnPoc = null;
+      // 'both', clicked: its POC line (see SIGPROF_POC_ALPHA's note).
+      if (entry.vpMode === VP_MODE_BOTH && entry.lvnHidden) payload.poc = pv.poc;
+    }
+    return pv;
+  }
+
+  /** Attach / refresh (grid { lo, bs, nb }: the profile's price levels) or
+   * detach (null) a '<' / Ctrl+, profile's developing view (see
+   * ProfileDevPrimitive). */
+  _setVpDev(entry, grid, toIdx) {
+    if (!grid) {
+      if (entry.vpDevPrim) { try { entry.vwap.detachPrimitive(entry.vpDevPrim); } catch (_) {} }
+      entry.vpDevPrim = null;
+      entry._vpDev = null;
+      return;
+    }
+    entry._vpDev = grid;
+    entry._toIdx = toIdx;
+    if (!entry.vpDevPrim) {
+      entry.vpDevPrim = new ProfileDevPrimitive(entry, this);
+      entry.vwap.attachPrimitive(entry.vpDevPrim);
+    }
+    entry.vpDevPrim.update();
+  }
+
+  /** The developing view's column for bar i (see ProfileDevPrimitive): the
+   * profile's mode over [anchorIdx, i] on its price levels, as heatmap cells
+   * ({ i, rgb, a }), the column's own POC in its mode's color — or null.
+   * Cached per mode, levels, click state and data. */
+  _vpRow(entry, i) {
+    const hd = entry._vpDev;
+    if (!hd || i < entry.anchorIdx) return null;
+    const key = [entry.vpMode, hd.lo, hd.bs, hd.nb, !!entry.vaShown, !!entry.lvnHidden].join('|');
+    if (entry._vpRowsKey !== key || entry._vpRowsBars !== this._bars) {
+      entry._vpRows = new Map(); entry._vpRowsKey = key; entry._vpRowsBars = this._bars;
+    }
+    if (entry._vpRows.has(i)) return entry._vpRows.get(i);
+    const m = entry.vpMode;
+    const payload = this._vpPayload(entry.anchorIdx, i, m === VP_MODE_LVN, m === VP_MODE_WICK, m === VP_MODE_DIFF,
+      m === VP_MODE_LIQ, m === VP_MODE_LDIV, { priceMin: hd.lo, binSize: hd.bs });
+    let cells = null;
+    if (payload) {
+      // The mode's own POC (before styling drops the lines).
+      const pocP = payload.poc, pocRgb = payload.pocRgb;
+      this._styleVpPayload(entry, payload, true);
+      // Connected: drawn as 'both' (its aVWAPs carry the split otherwise).
+      if (m === VP_MODE_CONNECT) { payload.showHistogram = true; payload.dualHistogram = true; }
+      // Only the levels traded so far: LVN / 'both' count untraded levels as
+      // the thinnest, which would light up every level price hasn't reached.
+      let pMin = Infinity, pMax = -Infinity;
+      for (let j = entry.anchorIdx; j <= i; j++) {
+        if (!(this._volumes[j] > 0)) continue;
+        if (this._lows[j] < pMin) pMin = this._lows[j];
+        if (this._highs[j] > pMax) pMax = this._highs[j];
+      }
+      const kMin = Math.floor((pMin - hd.lo) / hd.bs), kMax = Math.floor((pMax - hd.lo) / hd.bs);
+      cells = heatmapCells(payload).filter(c => c.i >= kMin && c.i <= kMax);
+      // The column's POC — normal's value-area view already bands it.
+      if (pocP != null && !(m === VP_MODE_NORMAL && entry.vaShown)) {
+        const k = Math.floor((pocP - hd.lo) / hd.bs);
+        const [rgb, a] = m === VP_MODE_NORMAL || m === VP_MODE_BOTH || m === VP_MODE_CONNECT ? [SIGPROF_POC_RGB, SIGPROF_POC_ALPHA]
+          : m === VP_MODE_LVN ? [VP_RGB_LVN, SIGPROF_POC_OWN_ALPHA] : [pocRgb ?? C_SIGPROF_POC_WHITE, SIGPROF_POC_OWN_ALPHA];
+        cells = cells.filter(c => c.i !== k);
+        cells.push({ i: k, rgb, a });
+      }
+    }
+    entry._vpRows.set(i, cells);
+    return cells;
+  }
+
   _renderManualEntry(anchorIdx, entry) {
     const n = this._lastN;
     const toIdx = entry.fixedEnd != null ? Math.min(entry.fixedEnd, n) : n;
@@ -3431,55 +3775,28 @@ export class DynamicVWAPEngine {
       if (!entry.profile) {
         // 'M' lines only — nothing more to draw.
       } else if (payload) {
-        if (entry.vpMode === VP_MODE_BOTH) {
-          payload.dualHistogram = true;
-        } else if (entry.vpMode === VP_MODE_CONNECT) {
-          // Connected: no histogram and no floating POC lines — the aVWAPs
-          // (ProfileLinePrimitive) carry the profile, POC marked yellow.
-          payload.showHistogram = false;
-          payload.poc = null;
-        }
-        // POC lines only where they read as one clear level: the normal and
-        // the liquidity profiles. Elsewhere (LVN, both, wick map, rejection,
-        // liquidity vs volume) they cluttered the chart more than they helped.
-        if (entry.vpMode !== VP_MODE_NORMAL && entry.vpMode !== VP_MODE_LIQ) {
-          payload.poc = null;
-          payload.lvnPoc = null;
-        }
-        // Normal mode: the value area, drawn once clicked; and what a click
-        // needs to find this profile (see PROFILE_CLICK_LINE_PX).
+        const pv = this._styleVpPayload(entry, payload, entry.heat);
+        // What a click needs to find this profile (see PROFILE_CLICK_LINE_PX).
+        const { lo, bs, bins } = payload, max = Math.max(...bins);
         entry._vpHit = null;
         if (entry.vpMode === VP_MODE_NORMAL) {
-          const { lo, bs, bins } = payload;
-          const { poc, vah, val } = this._vpPocValueArea(lo, bs, bins, MANUAL_VP_VALUE_AREA_PCT);
-          if (entry.vaShown) {
-            payload.vah = vah; payload.val = val;
-            // Heatmap: as the σ-space profile's value-area view.
-            if (entry.heat) Object.assign(payload, { vaHide: true, pocBand: poc, pocBandRgb: SIGPROF_POC_RGB, pocBandAlpha: SIGPROF_POC_ALPHA });
-          }
-          entry._vpHit = { lo, bs, bins, max: Math.max(...bins), poc, from: anchorIdx, to: toIdx,
-                           vaLo: Math.round((val - lo) / bs), vaHi: Math.round((vah - lo) / bs) - 1 };
+          entry._vpHit = { lo, bs, bins, max, poc: pv.poc, from: anchorIdx, to: toIdx,
+                           vaLo: Math.round((pv.val - lo) / bs), vaHi: Math.round((pv.vah - lo) / bs) - 1 };
         } else if (entry.vpMode === VP_MODE_BOTH && entry.heat) {
-          // Ctrl+, 'both': clicked, only the orange levels (see SIGPROF_POC_ALPHA's note).
-          const { lo, bs, bins } = payload;
-          const poc = this._vpPocValueArea(lo, bs, bins, MANUAL_VP_VALUE_AREA_PCT).poc;
-          if (entry.lvnHidden) payload.dualHideLvn = true;
-          entry._vpHit = { lo, bs, bins, max: Math.max(...bins), poc, from: anchorIdx, to: toIdx, both: true };
+          entry._vpHit = { lo, bs, bins, max, poc: pv.poc, from: anchorIdx, to: toIdx, both: true };
         }
-        if (entry.heat) {
-          // Ctrl+, — the same mode as a heatmap: full-width bands, value as
-          // opacity; no POC lines (the bands themselves show the peaks).
-          payload.barStyle = 'heatmap';
-          payload.heatmapOpacity = MANUAL_HEAT_OPACITY;
-          payload.poc = null;
-          payload.lvnPoc = null;
-          // 'both', clicked: its POC line (see SIGPROF_POC_ALPHA's note).
-          if (entry._vpHit?.both && entry.lvnHidden) payload.poc = entry._vpHit.poc;
-        }
+        entry._vpSpan = { lo, bs, bins, max, from: anchorIdx, to: toIdx };   // Shift+click, any mode
+        // Developing view (Shift+click, see ProfileDevPrimitive): the profile
+        // itself is kept but drawn invisible, not emptied — an empty series
+        // can't map a click's y to a price, and its autoscale range stays.
+        this._setVpDev(entry, entry.vpDev ? { lo, bs, nb: bins.length } : null, toIdx);
+        if (entry.vpDev) Object.assign(payload, { barStyle: 'heatmap', heatmapOpacity: 0, poc: null, lvnPoc: null, vah: null, val: null, pocBand: null });
         const startTime = (this._bars[anchorIdx].Date || this._bars[anchorIdx].date || '').slice(0, 10);
         const endTime   = (this._bars[toIdx].Date     || this._bars[toIdx].date     || '').slice(0, 10);
         entry.profile.setData([{ time: startTime, ...payload }, { time: endTime, ...payload }]);
       } else {
+        this._setVpDev(entry, null);
+        entry._vpSpan = null;
         entry.profile.setData([]);
       }
     }

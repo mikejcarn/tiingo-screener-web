@@ -1196,8 +1196,8 @@ export class ChartManager {
   /** Click at chart-local (x, y) on a σ-space volume profile ('.' / Shift+.)
    * or a '<' profile in normal mode: toggle the picked one's value-area view
    * (see avwap_replay.js PROFILE_CLICK_LINE_PX). True if one was hit. */
-  toggleProfileAt(x, y) {
-    return !!this._engine?.toggleProfileAt(x, y);
+  toggleProfileAt(x, y, shift = false) {
+    return !!this._engine?.toggleProfileAt(x, y, shift);
   }
 
   /** Click at chart-local (x, y) on a Ctrl+. ranked fan: toggle its support / resistance coloring. True if one was hit. */

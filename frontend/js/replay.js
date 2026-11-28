@@ -555,14 +555,15 @@ function _wireControls() {
       _toggleMeasureAt(e.clientX - rect.left, e.clientY - rect.top);
       return;
     }
-    // Plain click on a σ-space volume profile ('.' / Shift+.) or a '<'
-    // profile in normal mode: toggle the picked one's value area (on its
-    // line first, else the brightest under the cursor); else on a Ctrl+.
-    // ranked fan: toggle its support / resistance coloring.
+    // Plain click on a σ-space profile ('.' / Shift+.) or a '<' / Ctrl+,
+    // profile: cycle the picked one's click view / value area (on its line
+    // first, else the brightest under the cursor); Shift+click: toggle its
+    // developing view. Else, plain only, on a Ctrl+. ranked fan: toggle its
+    // support / resistance coloring.
     const moved = _pressAt && Math.hypot(e.clientX - _pressAt.x, e.clientY - _pressAt.y) > 4;
     if (moved) return;
     const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
-    if (!chart.toggleProfileAt(cx, cy)) chart.toggleFanSrAt(cx, cy);
+    if (!chart.toggleProfileAt(cx, cy, e.shiftKey) && !e.shiftKey) chart.toggleFanSrAt(cx, cy);
   });
 
   window.addEventListener('mousemove', (e) => {
