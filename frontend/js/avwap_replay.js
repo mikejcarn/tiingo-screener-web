@@ -88,29 +88,17 @@ const SLOPE_ALPHA_MIN_DEFAULT = 0.15;
 
 // Manually placed (click-to-anchor) aVWAP — amber, distinct from all auto anchors
 const C_MANUAL = 'rgba(255,193,7,0.95)';
-// Last steps of the '.' / Shift+. cycles — max-volume and max-wick
-// aVWAPs. Of the lines anchored at every candle from the anchor up to the
-// current bar (the aVWAPs for '.', the Alt+. fan's lines; the average
-// aVWAPs for Shift+., its 'avg' mode lines), two are drawn alongside the
-// anchor's own line (kept as the main line, its candle marked):
-//   max volume — the line crossing the most volume: the volume of every bar
-//     after its anchor whose high–low range it passes through (the anchor
-//     bar itself doesn't count);
-//   max wick — the line passing through the most wicks compared to bodies:
-//     each bar it crosses is a wick crossing (between the body and the
-//     high / low) or a body crossing.
-// Two metrics, one step each: 'vol' — raw crossed volume (the volume-
-// profile / POC sense, as aVWAP_volume_fit's rank_by='volume'; older anchors
-// have more bars to collect it, by design) and wick crossings minus body
-// crossings → 'frac' — crossed volume as a share of all volume since the
+// Crossing scores (_crossScores / _crossScore — the Ctrl+. ranked fan and
+// the fan-distribution candle modes): for an aVWAP (or average aVWAP), each
+// bar after its anchor whose high–low range the line passes through is a
+// crossing, through a wick (between the body and the high / low) or the
+// body. 'vol' — the crossed bars' volume summed (the volume-profile / POC
+// sense, as aVWAP_volume_fit's rank_by='volume'; older anchors have more
+// bars to collect it, by design); 'wick' — wick crossings minus body
+// crossings; 'volfrac' — crossed volume as a share of all volume since the
 // anchor (as rank_by='volfrac'; needs MAXVOL_FRAC_MIN_SPAN bars after it, or
-// a two-bar line would score 100%) and wicks as a share of all crossings
-// (needs MAXWICK_FRAC_MIN_CROSS crossings). Re-searched on every replay step,
-// so the winners can move as bars arrive; each found candle is marked.
-const C_MAXVOL = { vol: 'rgba(233,30,99,0.95)', frac: 'rgba(156,39,176,0.95)' };
-// Wick lines off-white / grey, as the other wick-based views (WICK_RGB).
-// Toned down from WICK_RGB's full off-white, which glares as a solid line.
-const C_MAXWICK = { vol: 'rgba(196,192,184,0.8)', frac: 'rgba(140,140,140,0.8)' };
+// a two-bar line would score 100%); 'wickfrac' — wicks as a share of all
+// crossings (needs MAXWICK_FRAC_MIN_CROSS crossings).
 const MAXVOL_FRAC_MIN_SPAN = 10;
 const MAXWICK_FRAC_MIN_CROSS = 5;
 // Shift+. — the average aVWAP alone: at each bar, the mean of the aVWAPs
@@ -280,7 +268,7 @@ const FAN_MODES             = ['amber', 'pv', 'flat', 'slope', 'avg'];
 // Volume-at-price bins for _stdevCloudData's histogram.
 const FAN_VP_BINS         = 100;
 // Ctrl+. 'rank' fan — the same full aVWAP set, every line ranked by how it
-// scores on the max-volume / max-wick measures (see C_MAXVOL and
+// scores on the max-volume / max-wick measures (see MAXVOL_FRAC_MIN_SPAN and
 // _crossScores): the strongest stand out, the rest stay as faint context.
 // FAN_RANK_MODES, one per press: 'vol' crossed volume → 'volfrac' crossed
 // volume as a share of all volume since the anchor → 'wick' wick crossings
@@ -983,6 +971,62 @@ function sigmaPocBin(mode, sp, view = 0) {
 // Rows are cached per profile (entry._sigRows / entry._vpRows): a bar's
 // profile only depends on the bars up to it, so replay steps reuse them.
 
+// Rejection vs acceptance is the exception (DIFF_DEV_*): per-bar columns
+// there flickered — each bar's rejection-area cut, fade and own scale
+// switch levels on and off as the profile builds. Instead each level the
+// whole span's profile draws (its final cut and colors) is one band from
+// the bar it became that level — where its current run of rejection
+// (D > 0; or acceptance, D < 0, in the views that draw it) began, usually
+// the candle whose wick put it there — to the current bar. Along the band
+// its opacity follows the level's own wick volume so far, on one scale: its
+// final opacity × (wick volume at the level up to that bar ÷ at the current
+// bar), floored at DIFF_DEV_MIN_SHARE so the start shows — it steps up each
+// time another wick lands there and never dims (acceptance levels by their
+// body volume instead). DiffRuns tracks the runs and the volume bar by bar,
+// cumulatively (O(levels) per bar).
+const DIFF_DEV_MIN_SHARE = 0.15;
+class DiffRuns {
+  constructor(n, t0) {
+    this.sign = new Int8Array(n); this.start = new Int32Array(n).fill(t0);
+    this.t0 = t0; this.wick = []; this.body = [];
+  }
+  /** Bar i's D per level: a level whose sign changed starts a run at i. */
+  step(D, i) {
+    for (let k = 0; k < this.sign.length; k++) {
+      const s = Math.sign(D[k]);
+      if (s !== this.sign[k]) { this.sign[k] = s; this.start[k] = i; }
+    }
+  }
+  /** Record the cumulative wick / body volume per level as of bar i (every bar from t0 on). */
+  keep(i, wick, body) { this.wick[i - this.t0] = Float32Array.from(wick); this.body[i - this.t0] = Float32Array.from(body); }
+  /** Opacity share of level k at bar i, against bar end (see DIFF_DEV_MIN_SHARE); acc: by body volume. */
+  share(k, i, end, acc = false) {
+    const a = acc ? this.body : this.wick, last = a[end - this.t0]?.[k];
+    const cur = a[Math.max(0, i - this.t0)]?.[k] ?? 0;
+    return last > 0 ? Math.max(DIFF_DEV_MIN_SHARE, Math.min(1, cur / last)) : 1;
+  }
+}
+
+/** Whether σ bin k of a rejection vs acceptance step is drawn as acceptance
+ * (D < 0, in the views that draw it) — its developing band then steps with
+ * body volume instead of wick volume (see DIFF_DEV_MIN_SHARE). */
+function sigDiffAcc(e, sp, k) {
+  const vw = e.sigView ?? 0, ra = vw === 3 ? sp.Dloc : vw === 2 ? sp.Dall : null;
+  return !!ra && ra[k] < 0;
+}
+
+/** Spread weight w over σ range [a, b] into σ bins arr (SIGPROF_STEP wide
+ * from −SIGPROF_Z), by overlap. */
+function addSigmaZ(arr, a, b, w) {
+  if (!(b > a) || !(w > 0)) return;
+  const nb = arr.length, zMin = -SIGPROF_Z;
+  const k0 = Math.max(0, Math.floor((a - zMin) / SIGPROF_STEP)), k1 = Math.min(nb - 1, Math.floor((b - zMin) / SIGPROF_STEP));
+  for (let k = k0; k <= k1; k++) {
+    const lo = zMin + k * SIGPROF_STEP, ov = Math.min(lo + SIGPROF_STEP, b) - Math.max(lo, a);
+    if (ov > 0) arr[k] += w * ov / (b - a);
+  }
+}
+
 /** How a σ-space step's bins are drawn for profile sp in entry e's click
  * view (see sigView): cell(k) → [rgb, alpha] or null (not drawn). */
 function sigmaStyle(e, sp) {
@@ -1049,12 +1093,15 @@ class SigmaProfilePrimitive {
     if (Math.abs(best[0] - x) > Math.max(PROFILE_CLICK_PAD, this._halfBar ?? 0)) return null;
     const [, m, d, i] = best, toY = priceToYFn(this._series);
     const lineDist = Math.abs(y - toY(m));
-    const price = this._series.coordinateToPrice(y), sp = this._profileAt(i);
+    const e = this._entry, diffDev = e.sigDev && e.sigMode === 'diff';
+    const price = this._series.coordinateToPrice(y), sp = diffDev ? e._sigProf : this._profileAt(i);
     let strength = 0;
     if (price != null && sp && sp.max > 0) {
       const k = Math.floor(((price - m) / d - sp.zMin) / sp.step);
-      const c = k >= 0 && k < sp.bins.length ? sigmaStyle(this._entry, sp).cell(k) : null;
-      strength = c ? c[1] : 0;
+      const run = diffDev ? this._engine._sigmaDiffStarts(e, e._toIdx) : null;
+      const live = !run || i >= run.start[k];
+      const c = live && k >= 0 && k < sp.bins.length ? sigmaStyle(e, sp).cell(k) : null;
+      strength = c ? c[1] * (run ? run.share(k, i, e._toIdx, sigDiffAcc(e, sp, k)) : 1) : 0;
     }
     return { lineDist, strength };
   }
@@ -1077,7 +1124,35 @@ class SigmaProfilePrimitive {
     this._cols = cols;
     if (cols.length < 2) return;
     const nb = sp.bins.length;
+    const band = (ctx, k, c, cs) => {
+      if (cs.length < 2) return;
+      const z0 = sp.zMin + k * sp.step, z1 = z0 + sp.step;
+      const path = new Path2D();
+      cs.forEach(([x, m, d], j) => (j ? path.lineTo(x, toY(m + z1 * d)) : path.moveTo(x, toY(m + z1 * d))));
+      for (let j = cs.length - 1; j >= 0; j--) { const [x, m, d] = cs[j]; path.lineTo(x, toY(m + z0 * d)); }
+      path.closePath();
+      ctx.fillStyle = `rgba(${c[0]},${c[1].toFixed(3)})`;
+      ctx.fill(path);
+    };
     target.useMediaCoordinateSpace(({ context: ctx }) => {
+      if (e.sigDev && e.sigMode === 'diff') {
+        // Rejection vs acceptance (see DiffRuns): each final level from its start.
+        // Split where the opacity steps (a new wick there), one band per stretch.
+        const st = sigmaStyle(e, sp), run = this._engine._sigmaDiffStarts(e, e._toIdx);
+        for (let k = 0; k < nb; k++) {
+          const c = st.cell(k);
+          if (!c) continue;
+          const acc = sigDiffAcc(e, sp, k), cs = cols.filter(col => col[3] >= run.start[k]);
+          let j0 = 0;
+          for (let j = 1; j <= cs.length; j++) {
+            const f0 = run.share(k, cs[j0][3], e._toIdx, acc);
+            if (j < cs.length && run.share(k, cs[j][3], e._toIdx, acc) === f0) continue;
+            band(ctx, k, [c[0], c[1] * f0], cs.slice(j0 ? j0 - 1 : 0, j));
+            j0 = j;
+          }
+        }
+        return;
+      }
       if (e.sigDev) {
         // Developing: per pair of bars, one quad per bin, in the later bar's row.
         for (let j = 1; j < cols.length; j++) {
@@ -1103,14 +1178,7 @@ class SigmaProfilePrimitive {
       const st = sigmaStyle(e, sp);
       for (let k = 0; k < nb; k++) {
         const c = st.cell(k);
-        if (!c) continue;
-        const z0 = sp.zMin + k * sp.step, z1 = z0 + sp.step;
-        const path = new Path2D();
-        cols.forEach(([x, m, d], j) => (j ? path.lineTo(x, toY(m + z1 * d)) : path.moveTo(x, toY(m + z1 * d))));
-        for (let j = cols.length - 1; j >= 0; j--) { const [x, m, d] = cols[j]; path.lineTo(x, toY(m + z0 * d)); }
-        path.closePath();
-        ctx.fillStyle = `rgba(${c[0]},${c[1].toFixed(3)})`;
-        ctx.fill(path);
+        if (c) band(ctx, k, c, cols);
       }
     });
   }
@@ -1141,6 +1209,31 @@ class ProfileDevPrimitive {
     const half = ts.options().barSpacing / 2, toY = priceToYFn(this._series);
     const ys = Array.from({ length: hd.nb + 1 }, (_, k) => toY(hd.lo + k * hd.bs));
     target.useMediaCoordinateSpace(({ context: ctx }) => {
+      if (e.vpMode === VP_MODE_DIFF) {
+        // Rejection vs acceptance (see DiffRuns): the final column's levels,
+        // each one band from its start bar to the current one.
+        // Opacity steps with the level's wick volume so far (see DIFF_DEV_MIN_SHARE):
+        // one rect per stretch of equal opacity.
+        const cells = this._engine._vpRow(e, e._toIdx), run = this._engine._vpDiffStarts(e, e._toIdx);
+        if (!cells) return;
+        for (const { i: k, rgb, a } of cells) {
+          if (!(a > 0) || k < 0 || k >= hd.nb) continue;
+          const y0 = Math.min(ys[k], ys[k + 1]), y1 = Math.max(ys[k], ys[k + 1]);
+          let i0 = Math.max(run.start[k], from);
+          while (i0 <= to) {
+            const f = run.share(k, i0, e._toIdx);
+            let i1 = i0;
+            while (i1 + 1 <= to && run.share(k, i1 + 1, e._toIdx) === f) i1++;
+            const xa = ts.logicalToCoordinate(i0), xb = ts.logicalToCoordinate(i1);
+            if (xa != null && xb != null) {
+              ctx.fillStyle = `rgba(${rgb},${(a * f).toFixed(3)})`;
+              ctx.fillRect(xa - half, y0, xb - xa + 2 * half, Math.max(1, y1 - y0));
+            }
+            i0 = i1 + 1;
+          }
+        }
+        return;
+      }
       for (let i = from; i <= to; i++) {
         const x = ts.logicalToCoordinate(i);
         const cells = x == null ? null : this._engine._vpRow(e, i);
@@ -1672,7 +1765,6 @@ export class DynamicVWAPEngine {
     }
     if (entry.profile) { try { this._chart.removeSeries(entry.profile); } catch (_) {} }
     if (entry.otherSide?.line) { try { this._chart.removeSeries(entry.otherSide.line); } catch (_) {} }
-    for (const s of [entry.volLine, entry.wickLine]) if (s) { try { this._chart.removeSeries(s); } catch (_) {} }
   }
 
   /**
@@ -1715,23 +1807,29 @@ export class DynamicVWAPEngine {
    * volume from upper wicks, lower wicks and bodies — see WICK_* / DIFF_*. */
   _wickHistogram(anchorIdx, toIdx, priceMin, binSize, numBins) {
     const upper = new Float64Array(numBins), lower = new Float64Array(numBins), body = new Float64Array(numBins);
+    for (let i = anchorIdx; i <= toIdx; i++) this._addWickBar(i, priceMin, binSize, upper, lower, body);
+    return { upper, lower, body };
+  }
+
+  /** Add bar i's volume to price bins (priceMin, binSize; the arrays'
+   * length), split by the share of its range each part covers: upper wick
+   * to upper, lower wick to lower, body to body. */
+  _addWickBar(i, priceMin, binSize, upper, lower, body) {
+    const v = this._volumes[i], h = this._highs[i], l = this._lows[i], rng = h - l;
+    if (!(v > 0) || !(rng > 0)) return;
+    const n = body.length;
     const add = (arr, a, b, w) => {
       if (!(b > a) || !(w > 0)) return;
-      const b0 = Math.max(0, Math.floor((a - priceMin) / binSize)), b1 = Math.min(numBins - 1, Math.floor((b - priceMin) / binSize));
+      const b0 = Math.max(0, Math.floor((a - priceMin) / binSize)), b1 = Math.min(n - 1, Math.floor((b - priceMin) / binSize));
       for (let k = b0; k <= b1; k++) {
         const lo = priceMin + k * binSize, ov = Math.min(lo + binSize, b) - Math.max(lo, a);
         if (ov > 0) arr[k] += w * ov / (b - a);
       }
     };
-    for (let i = anchorIdx; i <= toIdx; i++) {
-      const v = this._volumes[i], h = this._highs[i], l = this._lows[i], rng = h - l;
-      if (!(v > 0) || !(rng > 0)) continue;
-      const top = Math.max(this._opens[i], this._closes[i]), bot = Math.min(this._opens[i], this._closes[i]);
-      add(upper, top, h, v * (h - top) / rng);
-      add(lower, l, bot, v * (bot - l) / rng);
-      add(body, bot, top, v * (top - bot) / rng);
-    }
-    return { upper, lower, body };
+    const top = Math.max(this._opens[i], this._closes[i]), bot = Math.min(this._opens[i], this._closes[i]);
+    add(upper, top, h, v * (h - top) / rng);
+    add(lower, l, bot, v * (bot - l) / rng);
+    add(body, bot, top, v * (top - bot) / rng);
   }
 
   /** Rejection vs acceptance per level (see DIFF_*) on the given bins:
@@ -1990,30 +2088,24 @@ export class DynamicVWAPEngine {
     // back to standard. The next press starts the cycle over.
     // '.' cycles plain → + stdev bands → fan shape by σ zone → σ-space
     // volume profile → σ-space liquidity vs volume → σ-space wick map →
-    // σ-space rejection vs acceptance → max-volume / max-wick aVWAPs
-    // (raw → share) → removed.
+    // σ-space rejection vs acceptance → removed.
     if (kind === 'plain') {
       const entry = this._manualEntryAt(anchorIdx, 'plain') ?? this._manualEntryAt(anchorIdx, 'stdev');
-      if (entry?.maxVol?.metric === 'vol') { this._maxVolToFrac(entry); return 'cycled'; }
-      if (entry?.maxVol) { this._dropManualEntry(entry); return false; }
       if (entry?.kind === 'plain') { this._addStdevBands(entry); return 'cycled'; }
       if (entry && !entry.shape && !entry.sigProf) { this._showFanShape(entry); return 'cycled'; }
       if (entry && !entry.sigProf) { this._showSigmaProfile(entry); return 'cycled'; }
       if (entry && this._nextSigmaMode(entry)) return 'cycled';
-      if (entry) { this._showMaxVol(entry); return 'cycled'; }
+      if (entry) { this._dropManualEntry(entry); return false; }
     } else if (kind === 'avg') {
       // Shift+. cycles average aVWAP → + its stdev bands → fan shape by σ
       // zone → σ-space volume profile → σ-space liquidity vs volume →
-      // σ-space wick map → σ-space rejection vs acceptance → max-volume /
-      // max-wick average aVWAPs (raw → share) → removed.
+      // σ-space wick map → σ-space rejection vs acceptance → removed.
       const entry = this._manualEntryAt(anchorIdx, kind);
-      if (entry?.maxVol?.metric === 'vol') { this._maxVolToFrac(entry); return 'cycled'; }
-      if (entry?.maxVol) { this._dropManualEntry(entry); return false; }
       if (entry && !entry.bands.length && !entry.shape && !entry.sigProf) { this._addStdevBands(entry); return 'cycled'; }
       if (entry && !entry.shape && !entry.sigProf) { this._showFanShape(entry); return 'cycled'; }
       if (entry && !entry.sigProf) { this._showSigmaProfile(entry); return 'cycled'; }
       if (entry && this._nextSigmaMode(entry)) return 'cycled';
-      if (entry) { this._showMaxVol(entry); return 'cycled'; }
+      if (entry) { this._dropManualEntry(entry); return false; }
     } else {
       const entry = this._manualEntryAt(anchorIdx, kind);
       if (entry) {
@@ -2043,34 +2135,6 @@ export class DynamicVWAPEngine {
     return true;
   }
 
-  /** Eighth '.' / Shift+.: drop the σ-space profile, keep the line as the
-   * main aVWAP (its candle marked) and add the max-volume and max-wick lines
-   * (see C_MAXVOL) — 'vol' metric; the next press switches them to 'frac'. */
-  _showMaxVol(entry) {
-    if (entry.sigPrim) { try { entry.vwap.detachPrimitive(entry.sigPrim); } catch (_) {} }
-    entry.sigPrim = null;
-    entry.sigProf = false;
-    entry.sigMode = null;
-    entry.vwap.applyOptions({ color: entry.avgOnly ? C_AVG_ANCHOR : C_MANUAL });
-    entry.maxVol = { metric: 'vol', _key: null, result: null };
-    entry.mainMarkers = LightweightCharts.createSeriesMarkers(entry.vwap, []);
-    entry.volLine = this._series(C_MAXVOL.vol, 2, 0);
-    entry.wickLine = this._series(C_MAXWICK.vol, 2, 0);
-    for (const l of [entry.volLine, entry.wickLine]) l.applyOptions({ lastValueVisible: true });
-    entry.volMarkers = LightweightCharts.createSeriesMarkers(entry.volLine, []);
-    entry.wickMarkers = LightweightCharts.createSeriesMarkers(entry.wickLine, []);
-    this._renderManualEntry(entry.anchorIdx, entry);
-  }
-
-  /** Ninth '.' / Shift+.: the max-volume / max-wick lines by share instead of raw. */
-  _maxVolToFrac(entry) {
-    entry.maxVol.metric = 'frac';
-    entry.maxVol._key = null;
-    entry.volLine.applyOptions({ color: C_MAXVOL.frac });
-    entry.wickLine.applyOptions({ color: C_MAXWICK.frac });
-    this._renderManualEntry(entry.anchorIdx, entry);
-  }
-
   /** Bar i's liquidity for the ranked fan's 'liq' / 'liqfrac' (see
    * FAN_LIQ_RANGE_FLOOR): volume / range in ATR, 0 at no volume. */
   _barLiq(i) {
@@ -2083,7 +2147,7 @@ export class DynamicVWAPEngine {
   /**
    * Crossing tallies for every anchor in [from, to] — its aVWAP's line, or
    * with avg its average aVWAP's — over the bars after it up to `to` (see
-   * C_MAXVOL): crossed (volume of the bars whose high–low range the line
+   * MAXVOL_FRAC_MIN_SPAN): crossed (volume of the bars whose high–low range the line
    * passes through), wicks / bodies (how many of those it passes through a
    * wick / the body), liq (the summed liquidity L of the crossed bars, see
    * _barLiq); for the span, cumL (L summed over its bars from+1 … from+k,
@@ -2124,7 +2188,7 @@ export class DynamicVWAPEngine {
   }
 
   /** Anchor a's score under `mode` ('vol' / 'volfrac' / 'wick' /
-   * 'wickfrac', see C_MAXVOL; 'liq' / 'liqfrac', see FAN_RANK_MODES) from
+   * 'wickfrac', see MAXVOL_FRAC_MIN_SPAN; 'liq' / 'liqfrac', see FAN_RANK_MODES) from
    * _crossScores tallies, or null where it can't be scored (no bars after
    * it; in the share modes too few bars / crossings). Also returns a short
    * label for the score. */
@@ -2148,26 +2212,6 @@ export class DynamicVWAPEngine {
       return { score: cs.liq[k] / total, label: `${pct(cs.liq[k] / total)} liq` };
     }
     return nCross >= MAXWICK_FRAC_MIN_CROSS ? { score: wicks / nCross, label: `${pct(wicks / nCross)} (${wicks}/${nCross})` } : null;
-  }
-
-  /**
-   * Search [from, to] for the anchor whose line crosses the most volume and
-   * the one crossing the most wicks vs bodies (see C_MAXVOL) — metric 'vol'
-   * (raw) or 'frac' (shares). Ties go to the earlier anchor. Returns
-   * { vol: { idx, label } | null, wick: { idx, label } | null }.
-   */
-  _maxVolSearch(from, to, metric, avg = false) {
-    const cs = this._crossScores(from, to, avg);
-    const frac = metric === 'frac';
-    const best = mode => {
-      let r = null;
-      for (let a = from; a < to; a++) {
-        const s = this._crossScore(cs, a, mode);
-        if (s && (!r || s.score > r.score)) r = { idx: a, ...s };
-      }
-      return r;
-    };
-    return { vol: best(frac ? 'volfrac' : 'vol'), wick: best(frac ? 'wickfrac' : 'wick') };
   }
 
   /** Rank a 'rank' fan's drawn lines under its mode (see FAN_RANK_*) at end
@@ -2251,45 +2295,6 @@ export class DynamicVWAPEngine {
     return cnt ? sum / cnt : null;
   }
 
-  /** Average aVWAP anchored at a, out to toIdx, as line data (see _fillAvgVwap). O(span²). */
-  _avgVwapLine(a, toIdx) {
-    const cumPV = this._cumPV, cumVol = this._cumVol, data = [];
-    for (let i = a; i <= toIdx; i++) {
-      let sum = 0, cnt = 0;
-      for (let c = a; c <= i; c++) {
-        const vol = cumVol[i] - (c > 0 ? cumVol[c - 1] : 0);
-        if (vol > 0) { sum += (cumPV[i] - (c > 0 ? cumPV[c - 1] : 0)) / vol; cnt++; }
-      }
-      if (cnt) data.push({ time: (this._bars[i].Date || this._bars[i].date || '').slice(0, 10), value: sum / cnt });
-    }
-    return data;
-  }
-
-  /** Re-run an entry's max-volume / max-wick search over [anchorIdx, toIdx] (cached per span and metric), redraw both lines, and label / mark them and the main line's candle. */
-  _updateMaxVol(entry, anchorIdx, toIdx) {
-    const mv = entry.maxVol;
-    const key = `${anchorIdx}:${toIdx}:${mv.metric}`;
-    if (mv._key === key) return;
-    mv._key = key;
-    const avg = !!entry.avgOnly;
-    const r = toIdx > anchorIdx ? this._maxVolSearch(anchorIdx, toIdx, mv.metric, avg) : { vol: null, wick: null };
-    mv.result = r;
-    const timeOf = i => (this._bars[i]?.Date || this._bars[i]?.date || '').slice(0, 10);
-    const mark = (idx, color, text) => [{ time: timeOf(idx), position: 'inBar', shape: 'circle', color, size: 1, text }];
-    const lineOf = a => (avg ? this._avgVwapLine(a, toIdx) : this._vwapLine(a, toIdx));
-
-    entry.mainMarkers?.setMarkers(anchorIdx <= toIdx ? mark(anchorIdx, avg ? C_AVG_ANCHOR : C_MANUAL, '') : []);
-
-    const v = r.vol;
-    entry.volLine.setData(v ? lineOf(v.idx) : []);
-    entry.volLine.applyOptions({ title: v ? `max vol ${v.label}` : '' });
-    entry.volMarkers.setMarkers(v ? mark(v.idx, C_MAXVOL[mv.metric], 'vol') : []);
-
-    const w = r.wick;
-    entry.wickLine.setData(w ? lineOf(w.idx) : []);
-    entry.wickLine.applyOptions({ title: w ? `max wick ${w.label}` : '' });
-    entry.wickMarkers.setMarkers(w ? mark(w.idx, C_MAXWICK[mv.metric], 'wick') : []);
-  }
 
 
 
@@ -2501,6 +2506,63 @@ export class DynamicVWAPEngine {
     return sp;
   }
 
+  /** Bar i's line mean and σ for the σ-space profile, σ floored at
+   * SIGPROF_SD_FLOOR_ATR × ATR: [m, d], or null where there's none. */
+  _sigmaAt(sg, atr, i) {
+    const m = sg.mean(i);
+    let d = sg.sd(i);
+    if (Number.isNaN(m) || Number.isNaN(d)) return null;
+    if (!Number.isNaN(atr[i])) d = Math.max(d, SIGPROF_SD_FLOOR_ATR * atr[i]);
+    return d > 0 ? [m, d] : null;
+  }
+
+  /** Add bar i's volume, split by the share of its range each part covers,
+   * to σ bins around line mean m / σ d: both wicks to wickW, the upper one
+   * also to upW (optional), the body to bodyW. */
+  _addSigmaWick(i, m, d, wickW, bodyW, upW) {
+    const v = this._volumes[i], h = this._highs[i], l = this._lows[i], r = h - l;
+    if (!(v > 0) || !(r > 0)) return;
+    const top = Math.max(this._opens[i], this._closes[i]), bot = Math.min(this._opens[i], this._closes[i]);
+    addSigmaZ(wickW, (top - m) / d, (h - m) / d, v * (h - top) / r);
+    if (upW) addSigmaZ(upW, (top - m) / d, (h - m) / d, v * (h - top) / r);
+    addSigmaZ(wickW, (l - m) / d, (bot - m) / d, v * (bot - l) / r);
+    addSigmaZ(bodyW, (bot - m) / d, (top - m) / d, v * (top - bot) / r);
+  }
+
+  /** The rejection vs acceptance step's developing view (see
+   * DIFF_DEV_*): a DiffRuns over the σ bins up to toIdx — per bin, the bar
+   * its current run of same-signed D began (D as the click view reads it:
+   * Dloc detrended, else unfiltered, on the profile of [anchorIdx, each
+   * bar]) and its wick / body volume bar by bar. Cached per view, end and
+   * data. */
+  _sigmaDiffStarts(entry, toIdx) {
+    const local = (entry.sigView ?? 0) === 3, key = `${local}|${entry.anchorIdx}|${toIdx}`;
+    if (entry._sigStartsKey === key && entry._sigStartsBars === this._bars) return entry._sigStarts;
+    const nb = Math.round(2 * SIGPROF_Z / SIGPROF_STEP), atr = this._getAtr(SIGPROF_ATR), sg = entry._sigma;
+    const wickW = new Float64Array(nb), bodyW = new Float64Array(nb), D = new Float64Array(nb);
+    const t0 = entry.anchorIdx + SIGPROF_WARMUP, run = new DiffRuns(nb, t0);
+    for (let i = t0; i <= toIdx; i++) {
+      const md = this._sigmaAt(sg, atr, i);
+      if (this._volumes[i] > 0 && md) {
+        this._addSigmaWick(i, md[0], md[1], wickW, bodyW, null);
+        let W = 0, V = 0;
+        for (let k = 0; k < nb; k++) { W += wickW[k]; V += wickW[k] + bodyW[k]; }
+        if (W > 0) {
+          for (let k = 0; k < nb; k++) {
+            if (!local) { D[k] = wickW[k] / W - (wickW[k] + bodyW[k]) / V; continue; }
+            let sw = 0, sv = 0;
+            for (let j = Math.max(0, k - SIGDIFF_LOCAL_R); j <= Math.min(nb - 1, k + SIGDIFF_LOCAL_R); j++) { sw += wickW[j]; sv += wickW[j] + bodyW[j]; }
+            D[k] = sv > 0 ? (wickW[k] - sw / sv * (wickW[k] + bodyW[k])) / W : 0;
+          }
+          run.step(D, i);
+        }
+      }
+      run.keep(i, wickW, bodyW);
+    }
+    entry._sigStartsKey = key; entry._sigStartsBars = this._bars;
+    return (entry._sigStarts = run);
+  }
+
   /** The σ-space volume profile of [anchorIdx, toIdx] around entry._sigma
    * (see SIGPROF_*): { bins, zMin, step, max, va } — va the POC bin and the
    * value area's bins, { poc, lo, hi } (null without volume); with
@@ -2515,30 +2577,11 @@ export class DynamicVWAPEngine {
     // Wick map: upper / lower wicks and body, each in σ on its own.
     const wk = entry.sigMode === 'wick' || entry.sigMode === 'diff';
     const wickW = new Float64Array(nb), bodyW = new Float64Array(nb), upW = new Float64Array(nb);
-    const addZ = (arr, a, b, w) => {
-      if (!(b > a) || !(w > 0)) return;
-      const k0 = Math.max(0, Math.floor((a - zMin) / SIGPROF_STEP)), k1 = Math.min(nb - 1, Math.floor((b - zMin) / SIGPROF_STEP));
-      for (let k = k0; k <= k1; k++) {
-        const lo = zMin + k * SIGPROF_STEP, ov = Math.min(lo + SIGPROF_STEP, b) - Math.max(lo, a);
-        if (ov > 0) arr[k] += w * ov / (b - a);
-      }
-    };
     for (let i = anchorIdx + SIGPROF_WARMUP; i <= toIdx; i++) {
-      const v = this._volumes[i], m = sg.mean(i);
-      let d = sg.sd(i);
-      if (!(v > 0) || Number.isNaN(m) || Number.isNaN(d)) continue;
-      if (!Number.isNaN(atr[i])) d = Math.max(d, SIGPROF_SD_FLOOR_ATR * atr[i]);
-      if (!(d > 0)) continue;
-      if (wk) {
-        const h = this._highs[i], l = this._lows[i], r = h - l;
-        if (r > 0) {
-          const top = Math.max(this._opens[i], this._closes[i]), bot = Math.min(this._opens[i], this._closes[i]);
-          addZ(wickW, (top - m) / d, (h - m) / d, v * (h - top) / r);
-          addZ(upW, (top - m) / d, (h - m) / d, v * (h - top) / r);
-          addZ(wickW, (l - m) / d, (bot - m) / d, v * (bot - l) / r);
-          addZ(bodyW, (bot - m) / d, (top - m) / d, v * (top - bot) / r);
-        }
-      }
+      const v = this._volumes[i], md = this._sigmaAt(sg, atr, i);
+      if (!(v > 0) || !md) continue;
+      const [m, d] = md;
+      if (wk) this._addSigmaWick(i, m, d, wickW, bodyW, upW);
       let za = (this._lows[i] - m) / d, zb = (this._highs[i] - m) / d;
       // Ranges floored at one bin (dojis), centered — as the price profiles.
       if (zb - za < SIGPROF_STEP) { const c = (za + zb) / 2; za = c - SIGPROF_STEP / 2; zb = c + SIGPROF_STEP / 2; }
@@ -3662,6 +3705,32 @@ export class DynamicVWAPEngine {
     entry.vpDevPrim.update();
   }
 
+  /** A rejection vs acceptance profile's developing view (see DiffRuns):
+   * a DiffRuns over entry._vpDev's price levels up to toIdx — per level, the
+   * bar its current run of same-signed D (unfiltered) began and its wick /
+   * body volume bar by bar. Cached per levels, end and data. */
+  _vpDiffStarts(entry, toIdx) {
+    const hd = entry._vpDev, key = [entry.anchorIdx, toIdx, hd.lo, hd.bs, hd.nb].join('|');
+    if (entry._vpStartsKey === key && entry._vpStartsBars === this._bars) return entry._vpStarts;
+    const n = hd.nb, up = new Float64Array(n), lo = new Float64Array(n), body = new Float64Array(n), D = new Float64Array(n);
+    const run = new DiffRuns(n, entry.anchorIdx);
+    const wick = new Float64Array(n);
+    for (let i = entry.anchorIdx; i <= toIdx; i++) {
+      if (this._volumes[i] > 0 && this._highs[i] > this._lows[i]) {
+        this._addWickBar(i, hd.lo, hd.bs, up, lo, body);
+        let W = 0, V = 0;
+        for (let k = 0; k < n; k++) { wick[k] = up[k] + lo[k]; W += wick[k]; V += wick[k] + body[k]; }
+        if (W > 0) {
+          for (let k = 0; k < n; k++) D[k] = wick[k] / W - (wick[k] + body[k]) / V;
+          run.step(D, i);
+        }
+      }
+      run.keep(i, wick, body);
+    }
+    entry._vpStartsKey = key; entry._vpStartsBars = this._bars;
+    return (entry._vpStarts = run);
+  }
+
   /** The developing view's column for bar i (see ProfileDevPrimitive): the
    * profile's mode over [anchorIdx, i] on its price levels, as heatmap cells
    * ({ i, rgb, a }), the column's own POC in its mode's color — or null.
@@ -3718,7 +3787,6 @@ export class DynamicVWAPEngine {
       }
       entry.vwap.setData(data);
     } else entry.vwap.setData(this._vwapLine(anchorIdx, toIdx));
-    if (entry.maxVol) this._updateMaxVol(entry, anchorIdx, toIdx);
     if (entry.shape || entry.sigProf) {
       if (entry.shape && !entry.avgOnly) this._fillAvgVwap(entry, anchorIdx, toIdx);   // fan edges (avgOnly filled it above)
       entry._toIdx = toIdx;
