@@ -24,10 +24,11 @@
  *              fit the shared high/low/dir zone payload.
  */
 
-import { DynamicVWAPEngine, DIFF_MIN_LENGTH } from './avwap_replay.js';
+import { DynamicVWAPEngine, DIFF_MIN_LENGTH, pulseLevel, pulseSpikeColor } from './avwap_replay.js';
 import { buildQqemod } from './qqemod.js';
 import { computeLambdaRatio, detectLambdaSide, LAMBDA_COLORS, LAMBDA_BAND_COLORS } from './lambda_ratio.js';
 import { FanDist } from './fan_dist.js';
+import { PocFan, PocFanPrimitive } from './poc_fan.js';
 import { OBZoneSeries } from './ob_zone_series.js';
 import { FVGZoneSeries } from './fvg_zone_series.js';
 import { GapZoneSeries } from './gap_zone_series.js';
@@ -76,7 +77,7 @@ const C_DOWN = 'rgba(239,83,80,1)';
 //              transparency (CANDLE_VOL_ALPHA_MIN) as ratio → 0; above it it brightens to full volume orange at
 //              CANDLE_RELVOL_FULL×. Black only for a bar with genuinely zero
 //              volume. Candles before the anchor stay standard.
-const CANDLE_MODES        = ['standard', 'sigma', 'relvol', 'vpsplit', 'reject', 'liqvol', 'qqemod', 'lambda'];
+const CANDLE_MODES        = ['standard', 'sigma', 'relvol', 'vpsplit', 'pulse', 'reject', 'liqvol', 'qqemod', 'lambda'];
 // 'lambda' — pullback quality vs the preceding push, from the anchor
 // (lambda_ratio.js): each pullback bar by its (speed ratio, volume ratio)
 // quadrant — quiet purple, absorbed teal, thin orange, selling pressure red;
@@ -95,6 +96,13 @@ const LAMBDA_DOWN_ALPHA = 0.9;
 const LAMBDA_UP_ALPHA   = 0.45;
 const LAMBDA_PUSH_ALPHA = [0.2, 0.5];      // [down, up] push-bar fills — recessive
 const C_LAMBDA_VWAP     = 'rgba(200,200,200,0.55)';
+// 'pulse' — the volume line style's pulse (avwap_replay.js LINE_STYLES) on the
+// candles: body by how far the bar's volume spikes above the bars before it
+// (dim orange → orange → white-hot), border by the broad volume level (the
+// line's thickness; CANDLE_PULSE_EDGE opacity), wick teal / red for direction.
+// From the anchor on; each bar's value looks back past it. No per-price
+// values, so sliced (Shift+J) it draws whole.
+const CANDLE_PULSE_EDGE = [0.15, 1];
 // 'vpsplit' — the Volume Profile's "Both" split on the candles: the close's
 // level vs half the range POC's volume — orange (HVN side) above, LVN indigo
 // below, opacity rising with distance from that midpoint (CANDLE_SPLIT_ALPHA_MIN
@@ -244,7 +252,16 @@ const sigmaEdgeOf = z => {
 //              which median is higher — teal when the weighted one is above
 //              the full one (the important lines sit over the crowd), red
 //              below. Sliced: per price.
-const DIST_MODES        = ['standard', 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'];
+//   'dpoc'     the POC fan (poc_fan.js), first in the cycle and unlike the rest:
+//              candles stay standard (the anchor's is yellow); the σ-space POC
+//              line of every candle from the anchor on is drawn instead.
+//   'dpicks'   the same fan's average POC from each key candle (poc_fan.js
+//              picks): highest high red, lowest low teal, the anchor yellow.
+//              A click on it adds their fans (_pocPickFans) and back.
+// The other modes above are out of the cycle for now (their code is kept):
+// add them back to DIST_MODES to restore them.
+const C_UP_DOWN_PICK    = { max: 'rgba(239,83,80,1)', min: 'rgba(38,166,154,1)' };
+const DIST_MODES        = ['standard', 'dpoc', 'dpicks'];   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
 const DIST_MEASURE_LABEL = { vol: 'crossed vol', volfrac: 'vol share', wick: 'wick−body', wickfrac: 'wick share', liq: 'crossed liq', liqfrac: 'liq share' };
 const DIST_MEASURE_RGB  = { vol: RGB_VOLUME.split(',').map(Number), volfrac: RGB_VOLUME.split(',').map(Number), wick: [196, 192, 184], wickfrac: [160, 160, 160], liq: [90, 170, 255], liqfrac: [90, 170, 255] };
 const DIST_BEYOND_FULL  = 1;
@@ -563,6 +580,8 @@ export class ChartManager {
     });
     this._candleSlicePrim = new CandleSlicePrimitive(this);
     this._candles.attachPrimitive(this._candleSlicePrim);
+    this._pocFanPrim = new PocFanPrimitive(this);   // Shift+N POC fan, draws _pocFan
+    this._candles.attachPrimitive(this._pocFanPrim);
 
 
     // Overlay series — transparent body, thick wicks/borders at divergence pivot bars
@@ -739,9 +758,10 @@ export class ChartManager {
     // Candles with per-bar color overrides
     const bodyTint = this._candleBodyTint(n);   // null in 'standard'
     const sliced = this._candleSliced && this._candleSlice != null;   // Shift+J slices (set by _candleBodyTint)
-    // '.' / Shift+. anchors (any step of the cycle): their candle solid yellow.
-    const sigAnchors = this._engine?.dotAnchors?.() ?? new Set();
-    this._sigAnchorKey = [...sigAnchors].sort((a, b) => a - b).join(',');
+    // '.' / Shift+. anchors (any step of the cycle): their candle solid yellow,
+    // or the base color it was clicked to.
+    const sigAnchors = this._engine?.dotAnchors?.() ?? new Map();
+    this._sigAnchorKey = [...sigAnchors].sort((a, b) => a[0] - b[0]).join(';');
     const candles = slice.map((b, i) => {
       const time  = (b.Date || b.date || '').slice(0, 10);
       const entry = {
@@ -803,13 +823,14 @@ export class ChartManager {
         entry.wickColor   = tint;
       }
       if (sigAnchors.has(i)) {
-        entry.color = entry.borderColor = entry.wickColor = C_CANDLE_POC;
+        entry.color = entry.borderColor = entry.wickColor = sigAnchors.get(i) ?? C_CANDLE_POC;
       }
       return entry;
     });
     this._timeKeeper.setData(candles.map(c => ({ time: c.time })));   // whitespace — see constructor
     this._candles.setData(candles);
     this._candleSlicePrim?.update();
+    this._pocFanPrim?.update();
     for (const [col, series] of Object.entries(this._paneSeries)) {
       series.setData(this._paneData[col].slice(0, n + 1));
     }
@@ -1200,6 +1221,22 @@ export class ChartManager {
     return !!this._engine?.toggleProfileAt(x, y, shift);
   }
 
+  /** Click at chart-local (x, y) on the Shift+N key-candle step's fan: add or
+   * drop the fans behind its averages (see poc_fan.js). True if it was hit. */
+  togglePocPickFansAt(x, y) {
+    if (this._candleMode !== 'dpicks' || !this._pocFanPrim?.hitTest(x, y)) return false;
+    this._pocPickFans = !this._pocPickFans;
+    if (this._curN >= 0) this.reveal(this._curN);
+    return true;
+  }
+
+  /** Click at chart-local (x, y) on a '.' / Shift+. anchor candle: its next base color. True if one was hit. */
+  cycleAnchorColorAt(x, y) {
+    const hit = !!this._engine?.cycleAnchorColorAt(x, y);
+    if (hit) this._refreshCandleTint();
+    return hit;
+  }
+
   /** Click at chart-local (x, y) on a Ctrl+. ranked fan: toggle its support / resistance coloring. True if one was hit. */
   toggleFanSrAt(x, y) {
     const hit = !!this._engine?.toggleFanSrAt(x, y);
@@ -1319,9 +1356,9 @@ export class ChartManager {
   _refreshCandleTint() {
     // The Shift+N weighted distribution follows the newest Ctrl+. fan too.
     if ((this._candleMode === 'sigma' || DIST_MODES.includes(this._candleMode)) && this._candleMode !== 'standard' && this._curN >= 0) { this.reveal(this._curN); return; }
-    // The yellow '.' / Shift+. anchor candles changed (one placed or removed).
+    // The '.' / Shift+. anchor candles changed (one placed, removed or recolored).
     const sig = this._engine?.dotAnchors?.();
-    const key = sig ? [...sig].sort((a, b) => a - b).join(',') : '';
+    const key = sig ? [...sig].sort((a, b) => a[0] - b[0]).join(';') : '';
     if (key !== (this._sigAnchorKey ?? '') && this._curN >= 0) this.reveal(this._curN);
   }
 
@@ -1347,6 +1384,7 @@ export class ChartManager {
       } };
     };
     this._dist = null;     // set by the Shift+N modes, read by _revealDistOverlay
+    this._pocFan = null;   // set by 'dpoc' / 'dpicks', read by PocFanPrimitive
     if (DIST_MODES.includes(this._candleMode) && this._candleMode !== 'standard') return this._distTint(n, top);
     if (this._candleMode === 'sigma') {
       // Hover-set anchor (Shift+K), else the latest stdev-band / manual anchor.
@@ -1511,6 +1549,20 @@ export class ChartManager {
         return { fill: c, edge: opaque(c), wick: opaque(c) };
       };
     }
+    if (this._candleMode === 'pulse') {
+      const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
+      if (a == null || a > n || !this._engine) return null;
+      const { level, spike } = this._engine.volumePulse();
+      const [e0, e1] = CANDLE_PULSE_EDGE;
+      return (i, e) => {
+        if (i < a || i > top) return null;
+        return {
+          fill: pulseSpikeColor(spike[i]),
+          edge: `rgba(${RGB_VOLUME},${(e0 + (e1 - e0) * pulseLevel(level[i])).toFixed(3)})`,
+          wick: e.close >= e.open ? C_UP : C_DOWN,
+        };
+      };
+    }
     if (this._candleMode === 'relvol') {
       const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
       if (a == null || a > n) return null;
@@ -1563,6 +1615,18 @@ export class ChartManager {
   _distTint(n, top) {
     const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
     if (a == null || a > n || !this._engine) return null;
+    if (this._candleMode === 'dpoc' || this._candleMode === 'dpicks') {
+      const P = this._pocFanCache;
+      if (P?.a !== a || P.bars !== this._engine._bars || P.engine !== this._engine) this._pocFanCache = new PocFan(this._engine, a);
+      this._pocFanCache.extend(top);
+      const view = this._candleMode === 'dpicks' ? 'picks' : null;
+      const picks = view ? this._pocFanCache.picks(top) : null;
+      this._pocFan = { fan: this._pocFanCache, top, view, picks, fans: !!(view && this._pocPickFans) };
+      // The anchor yellow; in the picks view the highest / lowest candle red / teal.
+      const solid = c => ({ fill: c, edge: c, wick: c });
+      return i => (i === a ? solid(C_CANDLE_POC) : picks && i === picks.max ? solid(C_UP_DOWN_PICK.max)
+        : picks && i === picks.min ? solid(C_UP_DOWN_PICK.min) : null);
+    }
     const rm = this._engine.rankFanMeasure();
     const measure = rm?.mode ?? 'vol', srView = !!rm?.sr;
     const C = this._distCache;

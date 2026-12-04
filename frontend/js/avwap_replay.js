@@ -137,8 +137,8 @@ const FAN_SIGMA_ZONE_ALPHA = 0.3;
 // measured from).
 // The first SIGPROF_WARMUP bars (σ still ≈ 0 there) are left out of the
 // profile, and σ is floored at SIGPROF_SD_FLOOR_ATR × ATR(SIGPROF_ATR).
-const SIGPROF_Z           = 4;
-const SIGPROF_STEP        = 0.1;
+export const SIGPROF_Z           = 4;
+export const SIGPROF_STEP        = 0.1;
 const SIGPROF_HEAT_ALPHA  = 0.5;
 // Value-area view (volume step only): clicking the profile (see
 // PROFILE_CLICK_LINE_PX for which one a click picks) keeps only the bands inside the profile's value area
@@ -146,16 +146,16 @@ const SIGPROF_HEAT_ALPHA  = 0.5;
 // the busier neighbor, as the price profiles) — the rest are dropped, no
 // boundary lines. Click again to go back to every band. Per anchor, off by
 // default. The POC bin is highlighted either way (SIGPROF_POC_ALPHA).
-const SIGPROF_POC_RGB     = '255,214,0';   // C_PROFILE_LINE_POC's yellow
+export const SIGPROF_POC_RGB     = '255,214,0';   // C_PROFILE_LINE_POC's yellow
 const SIGPROF_POC_ALPHA   = 0.45;
 // Every σ-space step (volume, liquidity vs volume, wick map, rejection vs
 // acceptance) always marks its POC bin (sigmaPocBin): its band in
 // SIGPROF_POC_RGB at SIGPROF_POC_ALPHA, no edge lines. Every '.' / Shift+.
 // anchor, at any step of its cycle, has its candle drawn solid yellow
 // (chart.js reveal, dotAnchors) so its origin is easy to find.
-const SIGPROF_WARMUP      = 5;
-const SIGPROF_SD_FLOOR_ATR = 0.5;
-const SIGPROF_ATR         = 14;
+export const SIGPROF_WARMUP      = 5;
+export const SIGPROF_SD_FLOOR_ATR = 0.5;
+export const SIGPROF_ATR         = 14;
 // Fifth press: the σ-space liquidity vs volume profile — the '<' profile's
 // liquidity vs volume mode (LDIV_*) on the same σ bins: each bin's liquidity
 // is the mean volume per ATR of range of the bars through it (overlap in σ
@@ -179,7 +179,7 @@ const SIGPROF_ATR         = 14;
 // Click views: clicking a σ-space step (its line, or a drawn band — see
 // PROFILE_CLICK_LINE_PX) cycles entry.sigView (per anchor, reset to 0 on
 // every step change), 0 → 1 → 2 → 0:
-//   volume — all bands → value area (see SIGPROF_POC_RGB);
+//   volume — all bands → value area (see SIGPROF_POC_RGB) → the POC alone;
 //   wick map — monochrome (off-white by total wick weight) → the two-color
 //     split above → net imbalance (see IMB_*);
 //   rejection vs acceptance — monochrome → split by side → rejection +
@@ -342,6 +342,59 @@ const AVWAP_SLOPE_PCTL   = 0.95;
 const C_SLOPE_FLAT       = [150, 150, 150];
 const C_SLOPE_UP         = [38, 166, 154];
 const C_SLOPE_DOWN       = [239, 83, 80];
+// Line styles of the '.' / Shift+. line (entry.lineStyle, stepped by clicking
+// the line; kept through the rest of the cycle). Every bar's style uses only
+// bars up to it, so replay never recolors the past:
+//   slope    — change over LINE_SLOPE_WINDOW bars per bar, in ATR
+//              (LINE_SLOPE_SCALE = full color): teal up, red down, grey flat
+//   reaction — over LINE_REACT_WINDOW bars, bounces (the bar reaches the line
+//              and closes on the side the last close was on) minus cuts (it
+//              closes on the other side): white bounces, orange cuts, grey
+//              even; fainter the fewer of them (LINE_REACT_FULL = full)
+//   volume   — the market's pulse. Thickness: the broad volume level, an
+//              average of the last bars (EMA, LINE_VOL_EMA) against the last
+//              LINE_VOL_BASE bars' average (LINE_VOL_RATIO → LINE_VOL_WIDTH).
+//              Brightness: how far the bar's own volume stands out from the
+//              LINE_SPIKE_WINDOW bars before it, in σ of log volume
+//              (LINE_SPIKE_Z → LINE_SPIKE_RGB, dim → volume orange → white-hot)
+// Base colors of a '.' / Shift+. anchor (entry.baseColor, stepped by clicking
+// its anchor candle): the candle, the plain line and its stdev bands. null is
+// the default (amber / orange line, yellow candle). line / candle: opacities;
+// the bands' own opacity is scaled by the line's.
+const LINE_ALPHA          = 0.95;
+const LINE_BASE = [
+  null,
+  { rgb: '150,150,150', line: LINE_ALPHA, candle: 1 },     // grey
+  { rgb: '70,130,255',  line: LINE_ALPHA, candle: 1 },     // blue
+  { rgb: '150,150,150', line: 0.12,       candle: 0.25 },   // very faded grey
+];
+// The last color clicked to is kept (localStorage) and new '.' / Shift+.
+// anchors start in it.
+const LINE_BASE_KEY       = 'avwapBaseColor';
+function savedBaseColor() {
+  try {
+    const k = Number(localStorage.getItem(LINE_BASE_KEY));
+    return Number.isInteger(k) && k >= 0 && k < LINE_BASE.length ? k : 0;
+  } catch { return 0; }
+}
+const ANCHOR_CLICK_PAD    = 4;      // px around the anchor candle's high–low that count as on it
+const LINE_STYLES         = ['plain', 'slope', 'reaction', 'volume'];
+const LINE_SLOPE_WINDOW   = 5;
+const LINE_SLOPE_SCALE    = 0.1;
+const LINE_REACT_WINDOW   = 30;
+const LINE_REACT_FULL     = 3;
+const LINE_VOL_EMA        = 10;
+const LINE_VOL_BASE       = 100;
+const LINE_VOL_RATIO      = [0.7, 1.5];   // about the 5th … 97th percentile on daily bars
+const LINE_SPIKE_WINDOW   = 20;
+const LINE_SPIKE_Z        = [0, 3];
+const LINE_SPIKE_DIM      = 0.35;   // opacity of a bar that doesn't stand out
+const LINE_SPIKE_RGB      = [255, 245, 220];
+const LINE_VOL_WIDTH      = [1, 14];
+const LINE_WIDTH          = 2;
+const LINE_ALPHA_MIN      = 0.45;
+const LINE_LEVELS         = 8;      // steps a score is rounded to, so equal neighbours draw as one stroke
+
 // The Alt+. fan's 'slope' mode styles (see FAN_SLOPE_*): [up, down][level].
 const FAN_SLOPE_STYLES = [C_SLOPE_UP, C_SLOPE_DOWN].map(to_ =>
   Array.from({ length: FAN_SLOPE_LEVELS + 1 }, (_, k) => {
@@ -1046,12 +1099,13 @@ function sigmaStyle(e, sp) {
     : valOf(k) * SIGPROF_HEAT_ALPHA * dimOf(k));
   // Value-area view (see SIGPROF_POC_RGB): volume step, clicked.
   const va = e.sigMode === 'vol' && vw === 1 ? sp.va : null;
+  const pocOnly = e.sigMode === 'vol' && vw === 2;   // volume step, clicked twice
   // The step's POC bin, always highlighted (see SIGPROF_POC_ALPHA) —
   // except in the wick map's imbalance view (see IMB_*).
   const poc = imb ? -1 : sigmaPocBin(e.sigMode, sp, vw);
   const pocSt = poc >= 0 ? sigmaPocStyle(e.sigMode, sp, poc, vw) : null;
   const cell = k => {
-    if (!(valOf(k) > 0) || (va && (k < va.lo || k > va.hi))) return null;
+    if (!(valOf(k) > 0) || (pocOnly && k !== poc) || (va && (k < va.lo || k > va.hi))) return null;
     if (k === poc) return [pocSt.rgb, pocSt.alpha];
     const rgb = rgbOf(k);
     return rgb ? [rgb, alphaOf(k)] : null;
@@ -1663,6 +1717,71 @@ class ProfileLinePrimitive {
   }
 }
 
+/** volumePulse's broad level as 0 … 1 over LINE_VOL_RATIO. */
+export function pulseLevel(level) {
+  const [lo, hi] = LINE_VOL_RATIO;
+  return Math.max(0, Math.min(1, (level - lo) / (hi - lo)));
+}
+
+/** volumePulse's spike as a color: dim → full volume orange over the first
+ * half of LINE_SPIKE_Z, orange → white-hot over the second. */
+export function pulseSpikeColor(z) {
+  const [z0, z1] = LINE_SPIKE_Z;
+  const t = Math.round(Math.max(0, Math.min(1, (z - z0) / (z1 - z0))) * LINE_LEVELS) / LINE_LEVELS;
+  const alpha = LINE_SPIKE_DIM + (1 - LINE_SPIKE_DIM) * Math.min(1, t * 2);
+  const hot = Math.max(0, t * 2 - 1);
+  return `rgba(${ORANGE_RGB.map((q, k) => Math.round(q + (LINE_SPIKE_RGB[k] - q) * hot)).join(',')},${alpha.toFixed(3)})`;
+}
+
+/** Draws a '.' / Shift+. line in its clicked style (see LINE_STYLES), its own
+ * series transparent. Off in the plain style and in the fan-shape step. */
+class LineStylePrimitive {
+  constructor(entry) {
+    this._entry = entry;
+    const renderer = { draw: target => this._draw(target) };
+    this._views = [{ renderer: () => renderer, zOrder: () => 'normal' }];
+  }
+  attached({ chart, series, requestUpdate }) { this._chart = chart; this._series = series; this._request = requestUpdate; }
+  detached() { this._chart = this._series = this._request = null; }
+  paneViews() { return this._views; }
+  update() { this._request?.(); }
+
+  _draw(target) {
+    const e = this._entry, ln = e._line;
+    if (!this._chart || !this._series || !ln || e.shape) return;
+    const ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    const toY = priceToYFn(this._series);
+    const from = Math.max(ln.from, Math.floor(range.from) - 1), to = Math.min(ln.to, Math.ceil(range.to) + 1);
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'butt';
+      let prev = null, run = null;   // run: the style of the stroke being built
+      for (let i = from; i <= to; i++) {
+        const v = ln.value[i - ln.from], x = ts.logicalToCoordinate(i);
+        const y = Number.isNaN(v) || x == null ? null : toY(v);
+        if (y == null) { if (run) ctx.stroke(); run = prev = null; continue; }
+        if (prev) {
+          const st = ln.style[i - ln.from];
+          if (!run || run.color !== st.color || run.width !== st.width) {
+            if (run) ctx.stroke();
+            ctx.beginPath();
+            ctx.strokeStyle = st.color;
+            ctx.lineWidth = st.width;
+            ctx.moveTo(prev.x, prev.y);
+            run = st;
+          }
+          ctx.lineTo(x, y);
+        }
+        prev = { x, y };
+      }
+      if (run) ctx.stroke();
+      ctx.restore();
+    });
+  }
+}
+
 export class DynamicVWAPEngine {
   /**
    * @param {object} lwChart  — raw LightweightCharts chart instance
@@ -1758,6 +1877,7 @@ export class DynamicVWAPEngine {
     if (entry.profileLinePrim) { try { entry.vwap.detachPrimitive(entry.profileLinePrim); } catch (_) {} }
     if (entry.shapePrim) { try { entry.vwap.detachPrimitive(entry.shapePrim); } catch (_) {} }
     if (entry.sigPrim) { try { entry.vwap.detachPrimitive(entry.sigPrim); } catch (_) {} }
+    if (entry.linePrim) { try { entry.vwap.detachPrimitive(entry.linePrim); } catch (_) {} }
     try { this._chart.removeSeries(entry.vwap); } catch (_) {}
     for (const band of entry.bands) {
       try { this._chart.removeSeries(band.upper); } catch (_) {}
@@ -2339,9 +2459,175 @@ export class DynamicVWAPEngine {
       otherSide: lines ? {} : null,
     };
     this._manualOrder.push(id);
+    const entry = this._manualSeries[id];
+    if (DynamicVWAPEngine._hasLineStyles(entry)) {
+      entry.baseColor = savedBaseColor();
+      vwap.applyOptions({ color: this._lineSeriesColor(entry) });
+    }
     if (withStdev) this._addStdevBands(this._manualSeries[id]);
     else this._renderManualEntry(anchorIdx, this._manualSeries[id]);
     return this._manualSeries[id];
+  }
+
+  /** Whether entry is a '.' / Shift+. line anchor (it has line styles). */
+  static _hasLineStyles(entry) {
+    return entry.kind === 'plain' || entry.kind === 'stdev' || entry.kind === 'avg';
+  }
+
+  /** The color a '.' / Shift+. anchor's own series takes: transparent while
+   * the fan shape hides the line or LineStylePrimitive draws it. */
+  _lineSeriesColor(entry) {
+    if (entry.shape || (entry.lineStyle ?? 'plain') !== 'plain') return 'rgba(0,0,0,0)';
+    const base = LINE_BASE[entry.baseColor ?? 0];
+    if (base) return `rgba(${base.rgb},${base.line})`;
+    return entry.avgOnly ? C_AVG_ANCHOR : C_MANUAL;
+  }
+
+  /** A '.' / Shift+. anchor's ±k σ band color, in its base color. */
+  _bandColor(entry, k) {
+    const base = LINE_BASE[entry.baseColor ?? 0];
+    const rgb = base?.rgb ?? (entry.avgOnly ? C_AVG_STDEV_RGB : C_MANUAL_STDEV_RGB);
+    const ks = MANUAL_STDEV_MULTIPLES;
+    const alpha = this._manualStdevAlpha(k, Math.min(...ks), Math.max(...ks)) * (base ? base.line / LINE_ALPHA : 1);
+    return `rgba(${rgb},${alpha.toFixed(3)})`;
+  }
+
+  /** A click at chart-local (x, y) on a '.' / Shift+. anchor candle: the
+   * anchor's next base color (see LINE_BASE); the newest anchor's if
+   * several share the candle. True if one was hit. */
+  cycleAnchorColorAt(x, y) {
+    const ts = this._chart.timeScale(), half = Math.max(ANCHOR_CLICK_PAD, ts.options().barSpacing / 2);
+    for (const id of [...this._manualOrder].reverse()) {
+      const entry = typeof id === 'string' ? this._manualSeries[id] : null;
+      if (!entry || !DynamicVWAPEngine._hasLineStyles(entry) || entry.anchorIdx > this._lastN) continue;
+      const cx = ts.logicalToCoordinate(entry.anchorIdx);
+      const yHi = entry.vwap.priceToCoordinate(this._highs[entry.anchorIdx]), yLo = entry.vwap.priceToCoordinate(this._lows[entry.anchorIdx]);
+      if (cx == null || yHi == null || yLo == null || Math.abs(x - cx) > half) continue;
+      if (y < yHi - ANCHOR_CLICK_PAD || y > yLo + ANCHOR_CLICK_PAD) continue;
+      entry.baseColor = ((entry.baseColor ?? 0) + 1) % LINE_BASE.length;
+      try { localStorage.setItem(LINE_BASE_KEY, String(entry.baseColor)); } catch {}
+      entry.vwap.applyOptions({ color: this._lineSeriesColor(entry) });
+      for (const b of entry.bands) {
+        const color = this._bandColor(entry, b.k);
+        b.upper.applyOptions({ color });
+        b.lower.applyOptions({ color });
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** Click on the line: its next style (see LINE_STYLES). */
+  _nextLineStyle(entry) {
+    const k = LINE_STYLES.indexOf(entry.lineStyle ?? 'plain');
+    entry.lineStyle = LINE_STYLES[(k + 1) % LINE_STYLES.length];
+    if (!entry.linePrim) {
+      entry.linePrim = new LineStylePrimitive(entry);
+      entry.vwap.attachPrimitive(entry.linePrim);
+    }
+    entry.vwap.applyOptions({ color: this._lineSeriesColor(entry) });
+    this._renderManualEntry(entry.anchorIdx, entry);
+  }
+
+  /** The line's value at bar i (the average aVWAP's for Shift+.). */
+  _lineValue(entry, i) {
+    if (entry.avgOnly) return entry._avg?.[i] ?? NaN;
+    return this._vwapAt(entry.anchorIdx, i) ?? NaN;
+  }
+
+  /** Distance in px from (x, y) to the '.' / Shift+. line, Infinity if none is near. */
+  _lineDistance(entry, x, y) {
+    const ts = this._chart.timeScale(), at = ts.coordinateToLogical(x);
+    if (at == null) return Infinity;
+    const toIdx = entry.fixedEnd != null ? Math.min(entry.fixedEnd, this._lastN) : this._lastN;
+    let best = Infinity, p = null;
+    for (let i = Math.max(entry.anchorIdx, Math.floor(at) - 2); i <= Math.min(toIdx, Math.ceil(at) + 2); i++) {
+      const v = this._lineValue(entry, i), px = ts.logicalToCoordinate(i);
+      const py = Number.isNaN(v) || px == null ? null : entry.vwap.priceToCoordinate(v);
+      if (py == null) { p = null; continue; }
+      if (p) {
+        const dx = px - p.x, dy = py - p.y, len2 = dx * dx + dy * dy;
+        const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / len2)) : 0;
+        best = Math.min(best, Math.hypot(x - p.x - t * dx, y - p.y - t * dy));
+      }
+      p = { x: px, y: py };
+    }
+    return best;
+  }
+
+  /** The volume line style's per-bar inputs over the whole series (see
+   * LINE_STYLES), each from that bar and the ones before it; memoized per
+   * load. level: the broad volume level against its average (1 = average);
+   * spike: the bar's volume in σ of log volume above the bars before it. */
+  volumePulse() {
+    if (this._pulse?.bars === this._bars) return this._pulse;
+    const N = this._bars.length, level = new Float64Array(N).fill(1), spike = new Float64Array(N);
+    const k = 2 / (LINE_VOL_EMA + 1);
+    let ema = null;
+    for (let i = 0; i < N; i++) {
+      const v = this._volumes[i] || 0;
+      ema = ema == null ? v : ema + k * (v - ema);
+      const a = Math.max(0, i - LINE_VOL_BASE + 1);
+      const base = (this._cumVol[i] - (a > 0 ? this._cumVol[a - 1] : 0)) / (i - a + 1);
+      if (base > 0) level[i] = ema / base;
+      let n = 0, sum = 0, sum2 = 0;
+      for (let q = Math.max(0, i - LINE_SPIKE_WINDOW); q < i; q++) {
+        if (!(this._volumes[q] > 0)) continue;
+        const l = Math.log(this._volumes[q]);
+        n++; sum += l; sum2 += l * l;
+      }
+      if (n < 5 || !(v > 0)) continue;
+      const sd = Math.sqrt(Math.max(0, sum2 / n - (sum / n) ** 2));
+      if (sd > 0) spike[i] = (Math.log(v) - sum / n) / sd;
+    }
+    return (this._pulse = { bars: this._bars, level, spike });
+  }
+
+  /** Per-bar value and { color, width } of a styled line over
+   * [anchorIdx, toIdx] (see LINE_STYLES), or null in the plain style. */
+  _lineStyleData(entry, toIdx) {
+    const mode = entry.lineStyle ?? 'plain', from = entry.anchorIdx;
+    if (mode === 'plain' || toIdx < from) return null;
+    const len = toIdx - from + 1, value = new Float64Array(len), style = new Array(len);
+    const atr = this._getAtr(14), round = u => Math.round(u * LINE_LEVELS) / LINE_LEVELS;
+    const mix = (a, b, t) => a.map((q, k) => Math.round(q + (b[k] - q) * t)).join(',');
+    // Grey at 0, shading to pos / neg at +1 / −1.
+    const twoWay = (u, pos, neg, alpha = LINE_ALPHA) => ({
+      color: `rgba(${mix(C_SLOPE_FLAT, u >= 0 ? pos : neg, round(Math.min(1, Math.abs(u))))},${alpha})`, width: LINE_WIDTH });
+    const pulse = mode === 'volume' ? this.volumePulse() : null;
+    // Running sums over a window of bars: reaction's bounces and cuts.
+    const side = new Int8Array(len), bounce = new Uint8Array(len), cut = new Uint8Array(len);
+    let nB = 0, nC = 0, lastSide = 0;
+    for (let j = 0; j < len; j++) {
+      const i = from + j, m = value[j] = this._lineValue(entry, i);
+      let touched = false;
+      if (!Number.isNaN(m)) {
+        side[j] = Math.sign(this._closes[i] - m);
+        touched = this._lows[i] <= m && this._highs[i] >= m;
+        if (j > 0 && lastSide && side[j]) {
+          if (side[j] !== lastSide) cut[j] = 1;        // gaps across it count too
+          else if (touched) bounce[j] = 1;
+        }
+        if (side[j]) lastSide = side[j];
+      }
+      nB += bounce[j]; nC += cut[j];
+      if (j >= LINE_REACT_WINDOW) { nB -= bounce[j - LINE_REACT_WINDOW]; nC -= cut[j - LINE_REACT_WINDOW]; }
+      if (mode === 'slope') {
+        const w = Math.min(LINE_SLOPE_WINDOW, j);
+        const u = w > 0 && atr[i] > 0 ? (m - value[j - w]) / w / atr[i] / LINE_SLOPE_SCALE : 0;
+        style[j] = twoWay(Number.isFinite(u) ? u : 0, C_SLOPE_UP, C_SLOPE_DOWN);
+      } else if (mode === 'reaction') {
+        const n = nB + nC, t = Math.min(1, n / LINE_REACT_FULL);
+        style[j] = twoWay(n ? (nB - nC) / n : 0, [255, 255, 255], ORANGE_RGB,
+          (LINE_ALPHA_MIN + (LINE_ALPHA - LINE_ALPHA_MIN) * t).toFixed(3));
+      } else {
+        const { level, spike } = pulse;
+        const w = pulseLevel(level[i]);
+        style[j] = { color: pulseSpikeColor(spike[i]),
+          width: LINE_VOL_WIDTH[0] + Math.round(w * 2 * (LINE_VOL_WIDTH[1] - LINE_VOL_WIDTH[0])) / 2 };
+      }
+    }
+    return { from, to: toIdx, value, style };
   }
 
   /** Give a manual anchor its dashed ±MANUAL_STDEV_MULTIPLES σ bands (the
@@ -2349,9 +2635,8 @@ export class DynamicVWAPEngine {
    * preferred reference. On an average aVWAP (second Shift+.), the bands of
    * the average (see C_AVG_STDEV_RGB). */
   _addStdevBands(entry) {
-    const kMin = Math.min(...MANUAL_STDEV_MULTIPLES), kMax = Math.max(...MANUAL_STDEV_MULTIPLES);
     for (const k of MANUAL_STDEV_MULTIPLES) {
-      const color = `rgba(${entry.avgOnly ? C_AVG_STDEV_RGB : C_MANUAL_STDEV_RGB},${this._manualStdevAlpha(k, kMin, kMax)})`;
+      const color = this._bandColor(entry, k);
       entry.bands.push({ k, upper: this._series(color, 1, 2), lower: this._series(color, 1, 2) });
     }
     if (entry.kind === 'plain') entry.kind = 'stdev';   // an average aVWAP stays 'avg' (Shift+. finds it)
@@ -2369,7 +2654,7 @@ export class DynamicVWAPEngine {
     }
     entry.bands = [];
     entry.shape = true;
-    entry.vwap.applyOptions({ color: 'rgba(0,0,0,0)' });
+    entry.vwap.applyOptions({ color: this._lineSeriesColor(entry) });
     entry.shapePrim = new FanShapePrimitive(entry);
     entry.vwap.attachPrimitive(entry.shapePrim);
     this._renderManualEntry(entry.anchorIdx, entry);
@@ -2385,7 +2670,7 @@ export class DynamicVWAPEngine {
     entry.sigProf = true;
     entry.sigMode = 'vol';
     entry.sigView = 0;
-    entry.vwap.applyOptions({ color: entry.avgOnly ? C_AVG_ANCHOR : C_MANUAL });
+    entry.vwap.applyOptions({ color: this._lineSeriesColor(entry) });
     entry.sigPrim = new SigmaProfilePrimitive(entry, this);
     entry.vwap.attachPrimitive(entry.sigPrim);
     this._renderManualEntry(entry.anchorIdx, entry);
@@ -2396,6 +2681,8 @@ export class DynamicVWAPEngine {
    * (σ-space steps, see sigView), toggles its value area ('<' / Ctrl+,
    * normal) or its indigo levels (Ctrl+, both). With shift, any mode / step
    * and toggles its developing view instead (see SigmaProfilePrimitive).
+   * Also picks a '.' / Shift+. line outside its σ-space steps, stepping its
+   * style (see LINE_STYLES).
    * True if one was hit. */
   toggleProfileAt(x, y, shift = false) {
     const ts = this._chart.timeScale(), P = PROFILE_CLICK_PAD;
@@ -2407,6 +2694,13 @@ export class DynamicVWAPEngine {
         // Every step but liquidity vs volume cycles its click views (see sigView).
         const h = shift || entry.sigMode !== 'liq' ? entry.sigPrim.probe(x, y) : null;
         if (h) hits.push({ entry, order, ...h });
+        return;
+      }
+      // A '.' / Shift+. line, outside its σ-space steps: a click steps its style.
+      if (DynamicVWAPEngine._hasLineStyles(entry)) {
+        if (shift || entry.shape) return;
+        const lineDist = this._lineDistance(entry, x, y);
+        if (lineDist <= PROFILE_CLICK_LINE_PX) hits.push({ entry, order, lineDist, strength: 0, line: true });
         return;
       }
       if (shift) {
@@ -2460,8 +2754,10 @@ export class DynamicVWAPEngine {
       else { entry.vpDev = !entry.vpDev; this._renderManualEntry(entry.anchorIdx, entry); }
       return true;
     }
-    if (entry.sigPrim) {
-      entry.sigView = ((entry.sigView ?? 0) + 1) % ({ vol: 2, diff: 4 }[entry.sigMode] ?? 3);
+    if (pick.line) {
+      this._nextLineStyle(entry);
+    } else if (entry.sigPrim) {
+      entry.sigView = ((entry.sigView ?? 0) + 1) % ({ diff: 4 }[entry.sigMode] ?? 3);
       entry.sigPrim.update();
     } else if (entry._vpHit?.both) {
       entry.lvnHidden = !entry.lvnHidden;
@@ -2473,12 +2769,16 @@ export class DynamicVWAPEngine {
     return true;
   }
 
-  /** Anchor bar indices of every '.' / Shift+. anchor, at any step of its
-   * cycle — their candles drawn yellow (see chart.js reveal). */
+  /** Every '.' / Shift+. anchor's bar index, at any step of its cycle, and the
+   * color its candle is drawn in (see chart.js reveal): its base color, or null
+   * for the default yellow. The newest anchor's where several share a candle. */
   dotAnchors() {
-    const out = new Set();
-    for (const e of Object.values(this._manualSeries)) {
-      if (e && (e.kind === 'plain' || e.kind === 'stdev' || e.kind === 'avg')) out.add(e.anchorIdx);
+    const out = new Map();
+    for (const id of this._manualOrder) {
+      const e = typeof id === 'string' ? this._manualSeries[id] : null;
+      if (!e || !DynamicVWAPEngine._hasLineStyles(e)) continue;
+      const base = LINE_BASE[e.baseColor ?? 0];
+      out.set(e.anchorIdx, base ? `rgba(${base.rgb},${base.candle})` : null);
     }
     return out;
   }
@@ -3787,6 +4087,10 @@ export class DynamicVWAPEngine {
       }
       entry.vwap.setData(data);
     } else entry.vwap.setData(this._vwapLine(anchorIdx, toIdx));
+    if (entry.linePrim) {
+      entry._line = this._lineStyleData(entry, toIdx);
+      entry.linePrim.update();
+    }
     if (entry.shape || entry.sigProf) {
       if (entry.shape && !entry.avgOnly) this._fillAvgVwap(entry, anchorIdx, toIdx);   // fan edges (avgOnly filled it above)
       entry._toIdx = toIdx;

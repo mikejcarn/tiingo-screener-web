@@ -563,6 +563,10 @@ function _wireControls() {
     const moved = _pressAt && Math.hypot(e.clientX - _pressAt.x, e.clientY - _pressAt.y) > 4;
     if (moved) return;
     const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+    // First of all, plain only: an anchor candle ('.' / Shift+.) — its base color.
+    if (!e.shiftKey && chart.cycleAnchorColorAt(cx, cy)) return;
+    // Then, plain only: the Shift+N key-candle step — its fans on / off.
+    if (!e.shiftKey && chart.togglePocPickFansAt(cx, cy)) return;
     if (!chart.toggleProfileAt(cx, cy, e.shiftKey) && !e.shiftKey) chart.toggleFanSrAt(cx, cy);
   });
 
@@ -679,10 +683,8 @@ function _wireKeys() {
         chart.cycleCandleMode(_lastChartX, sliced);
       }
     }
-    // Shift+N — the fan-distribution candle colorings (chart.js DIST_MODES):
-    // position → distance → compression → line interaction → crossing
-    // density → crowd vs strong → standard; body from the Ctrl+.-weighted
-    // distribution, outline from the full one. Same anchoring and ',' ranges as Shift+K; keeps
+    // Shift+N — the POC fan (chart.js DIST_MODES): every line → the average
+    // POC from each key candle → standard. Same anchoring and ',' ranges as Shift+K; keeps
     // the current whole / sliced drawing (Shift+K / Shift+J switch it).
     if (e.key === 'N' && !ctrl && !e.altKey) {
       e.preventDefault();
