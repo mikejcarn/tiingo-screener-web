@@ -357,7 +357,7 @@ const C_SLOPE_DOWN       = [239, 83, 80];
 //              Brightness: how far the bar's own volume stands out from the
 //              LINE_SPIKE_WINDOW bars before it, in σ of log volume
 //              (LINE_SPIKE_Z → LINE_SPIKE_RGB, dim → volume orange → white-hot)
-// Base colors of a '.' / Shift+. anchor (entry.baseColor, stepped by clicking
+// Base colors of a '.' / Shift+. anchor or an Alt+. fan (baseColor, stepped by clicking
 // its anchor candle): the candle, the plain line and its stdev bands. null is
 // the default (amber / orange line, yellow candle). line / candle: opacities;
 // the bands' own opacity is scaled by the line's.
@@ -366,10 +366,13 @@ const LINE_BASE = [
   null,
   { rgb: '150,150,150', line: LINE_ALPHA, candle: 1 },     // grey
   { rgb: '70,130,255',  line: LINE_ALPHA, candle: 1 },     // blue
+  { rgb: '250,128,114', line: LINE_ALPHA, candle: 1 },     // salmon
+  { rgb: '130,220,140', line: LINE_ALPHA, candle: 1 },     // pastel green
   { rgb: '150,150,150', line: 0.12,       candle: 0.25 },   // very faded grey
 ];
 // The last color clicked to is kept (localStorage) and new '.' / Shift+.
-// anchors start in it.
+// anchors and Alt+. fans start in it. On a fan it colors the candle and,
+// in its amber coloring, the lines (the other colorings keep their own).
 const LINE_BASE_KEY       = 'avwapBaseColor';
 function savedBaseColor() {
   try {
@@ -2514,6 +2517,18 @@ export class DynamicVWAPEngine {
       }
       return true;
     }
+    // Alt+. fans: their first candle.
+    for (const fan of [...this._manualFans].reverse()) {
+      if (fan.kind !== 'sig' || fan.lo > this._lastN) continue;
+      const cx = ts.logicalToCoordinate(fan.lo);
+      const yHi = fan.carrier.priceToCoordinate(this._highs[fan.lo]), yLo = fan.carrier.priceToCoordinate(this._lows[fan.lo]);
+      if (cx == null || yHi == null || yLo == null || Math.abs(x - cx) > half) continue;
+      if (y < yHi - ANCHOR_CLICK_PAD || y > yLo + ANCHOR_CLICK_PAD) continue;
+      fan.baseColor = ((fan.baseColor ?? 0) + 1) % LINE_BASE.length;
+      try { localStorage.setItem(LINE_BASE_KEY, String(fan.baseColor)); } catch {}
+      this._applyFanColors(fan);
+      return true;
+    }
     return false;
   }
 
@@ -2780,6 +2795,12 @@ export class DynamicVWAPEngine {
       const base = LINE_BASE[e.baseColor ?? 0];
       out.set(e.anchorIdx, base ? `rgba(${base.rgb},${base.candle})` : null);
     }
+    // Alt+. fans: their first candle, likewise.
+    for (const f of this._manualFans) {
+      if (f.kind !== 'sig') continue;
+      const base = LINE_BASE[f.baseColor ?? 0];
+      out.set(f.lo, base ? `rgba(${base.rgb},${base.candle})` : null);
+    }
     return out;
   }
 
@@ -3042,6 +3063,7 @@ export class DynamicVWAPEngine {
     });
     const fan = {
       kind, fixedEnd, lo, colorMode: kind === 'rank' ? 'vol' : 'amber', maxI, minI, sig,
+      baseColor: kind === 'sig' ? savedBaseColor() : 0,
       anchors: cands.map(c => c.idx),
       kinds:   cands.map(c => c.kind),
       confirm: cands.map(c => c.idx),
@@ -3078,13 +3100,14 @@ export class DynamicVWAPEngine {
         return { visible, color, width: FAN_MINMAX_WIDTH, order: 2, key: color + '|w' + FAN_MINMAX_WIDTH };
       }
       const flat = fan.colorMode === 'flat';
-      const rgb = !redTeal ? C_MANUAL_RGB
+      const base = !redTeal ? LINE_BASE[fan.baseColor ?? 0] : null;
+      const rgb = base ? base.rgb : !redTeal ? C_MANUAL_RGB
         : flat ? C_FAN_GREY_RGB
         : kind === 'peak' ? C_PEAK_RGB : kind === 'valley' ? C_VALLEY_RGB : C_FAN_GREY_RGB;
       // Opacity quantized to 0.02 steps so lines batch into few strokes.
       const raw = flat ? FAN_FLAT_ALPHA
         : !kind ? FAN_ALPHA_MIN : FAN_ALPHA_SWING_MIN + (FAN_ALPHA_MAX - FAN_ALPHA_SWING_MIN) * sg;
-      const alpha = Math.round(raw * 50) / 50;
+      const alpha = Math.max(0.02, Math.round(raw * (base ? base.line / LINE_ALPHA : 1) * 50) / 50);
       const width = !flat && sg >= FAN_WIDE_MIN ? 2 : 1;
       const color = `rgba(${rgb},${alpha})`;
       return { visible, color, width, order: alpha + width, key: color + '|w' + width };

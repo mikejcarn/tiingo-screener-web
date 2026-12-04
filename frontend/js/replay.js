@@ -683,7 +683,7 @@ function _wireKeys() {
         chart.cycleCandleMode(_lastChartX, sliced);
       }
     }
-    // Shift+N — the POC fan (chart.js DIST_MODES): every line → the average
+    // Shift+N — the POC fan (chart.js DIST_MODES): the anchor's POC line + value area → + its old POCs → every line → the average
     // POC from each key candle → standard. Same anchoring and ',' ranges as Shift+K; keeps
     // the current whole / sliced drawing (Shift+K / Shift+J switch it).
     if (e.key === 'N' && !ctrl && !e.altKey) {

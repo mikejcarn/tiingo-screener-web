@@ -252,7 +252,12 @@ const sigmaEdgeOf = z => {
 //              which median is higher — teal when the weighted one is above
 //              the full one (the important lines sit over the crowd), red
 //              below. Sliced: per price.
-//   'dpoc'     the POC fan (poc_fan.js), first in the cycle and unlike the rest:
+//   'danchor'  first in the cycle: only the anchor candle's own σ-space POC
+//              line (poc_fan.js, view 'anchor'), in yellow, with its 70% value
+//              area. A click adds the 100 / 25 / 10% areas (_pocMore) and back.
+//   'dhist'    the same line with every POC it had before (view 'hist'). A
+//              click carries those on to the current bar (_pocMore) and back.
+//   'dpoc'     the POC fan (poc_fan.js), unlike the rest:
 //              candles stay standard (the anchor's is yellow); the σ-space POC
 //              line of every candle from the anchor on is drawn instead.
 //   'dpicks'   the same fan's average POC from each key candle (poc_fan.js
@@ -261,7 +266,7 @@ const sigmaEdgeOf = z => {
 // The other modes above are out of the cycle for now (their code is kept):
 // add them back to DIST_MODES to restore them.
 const C_UP_DOWN_PICK    = { max: 'rgba(239,83,80,1)', min: 'rgba(38,166,154,1)' };
-const DIST_MODES        = ['standard', 'dpoc', 'dpicks'];   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
+const DIST_MODES        = ['standard', 'danchor', 'dhist', 'dpoc', 'dpicks'];   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
 const DIST_MEASURE_LABEL = { vol: 'crossed vol', volfrac: 'vol share', wick: 'wick−body', wickfrac: 'wick share', liq: 'crossed liq', liqfrac: 'liq share' };
 const DIST_MEASURE_RGB  = { vol: RGB_VOLUME.split(',').map(Number), volfrac: RGB_VOLUME.split(',').map(Number), wick: [196, 192, 184], wickfrac: [160, 160, 160], liq: [90, 170, 255], liqfrac: [90, 170, 255] };
 const DIST_BEYOND_FULL  = 1;
@@ -758,7 +763,7 @@ export class ChartManager {
     // Candles with per-bar color overrides
     const bodyTint = this._candleBodyTint(n);   // null in 'standard'
     const sliced = this._candleSliced && this._candleSlice != null;   // Shift+J slices (set by _candleBodyTint)
-    // '.' / Shift+. anchors (any step of the cycle): their candle solid yellow,
+    // '.' / Shift+. anchors and Alt+. fans (any step of the cycle): their candle solid yellow,
     // or the base color it was clicked to.
     const sigAnchors = this._engine?.dotAnchors?.() ?? new Map();
     this._sigAnchorKey = [...sigAnchors].sort((a, b) => a[0] - b[0]).join(';');
@@ -1221,16 +1226,20 @@ export class ChartManager {
     return !!this._engine?.toggleProfileAt(x, y, shift);
   }
 
-  /** Click at chart-local (x, y) on the Shift+N key-candle step's fan: add or
-   * drop the fans behind its averages (see poc_fan.js). True if it was hit. */
+  /** Click at chart-local (x, y) on a Shift+N step's lines (see poc_fan.js):
+   * the anchor step adds or drops more value areas, the history step carries
+   * the old POCs on to now, the key-candle step
+   * the fans behind its averages. True if it was hit. */
   togglePocPickFansAt(x, y) {
-    if (this._candleMode !== 'dpicks' || !this._pocFanPrim?.hitTest(x, y)) return false;
-    this._pocPickFans = !this._pocPickFans;
+    const m = this._candleMode;
+    if (!['dpicks', 'danchor', 'dhist'].includes(m) || !this._pocFanPrim?.hitTest(x, y)) return false;
+    if (m === 'dpicks') this._pocPickFans = !this._pocPickFans;
+    else (this._pocMore ??= {})[m] = !this._pocMore[m];   // per step
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
   }
 
-  /** Click at chart-local (x, y) on a '.' / Shift+. anchor candle: its next base color. True if one was hit. */
+  /** Click at chart-local (x, y) on a '.' / Shift+. anchor or Alt+. fan candle: its next base color. True if one was hit. */
   cycleAnchorColorAt(x, y) {
     const hit = !!this._engine?.cycleAnchorColorAt(x, y);
     if (hit) this._refreshCandleTint();
@@ -1615,13 +1624,14 @@ export class ChartManager {
   _distTint(n, top) {
     const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
     if (a == null || a > n || !this._engine) return null;
-    if (this._candleMode === 'dpoc' || this._candleMode === 'dpicks') {
+    if (['danchor', 'dhist', 'dpoc', 'dpicks'].includes(this._candleMode)) {
       const P = this._pocFanCache;
       if (P?.a !== a || P.bars !== this._engine._bars || P.engine !== this._engine) this._pocFanCache = new PocFan(this._engine, a);
       this._pocFanCache.extend(top);
-      const view = this._candleMode === 'dpicks' ? 'picks' : null;
-      const picks = view ? this._pocFanCache.picks(top) : null;
-      this._pocFan = { fan: this._pocFanCache, top, view, picks, fans: !!(view && this._pocPickFans) };
+      const view = { dpicks: 'picks', danchor: 'anchor', dhist: 'hist' }[this._candleMode] ?? null;
+      const picks = view === 'picks' ? this._pocFanCache.picks(top) : null;
+      this._pocFan = { fan: this._pocFanCache, top, view, picks, fans: !!(picks && this._pocPickFans),
+        more: !!this._pocMore?.[this._candleMode] };
       // The anchor yellow; in the picks view the highest / lowest candle red / teal.
       const solid = c => ({ fill: c, edge: c, wick: c });
       return i => (i === a ? solid(C_CANDLE_POC) : picks && i === picks.max ? solid(C_UP_DOWN_PICK.max)

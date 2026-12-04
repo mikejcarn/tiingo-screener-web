@@ -1,5 +1,5 @@
 /**
- * poc_fan.js — the POC fan (the first Shift+N step, see chart.js DIST_MODES).
+ * poc_fan.js — the POC fan (the third Shift+N step, see chart.js DIST_MODES).
  *
  * Every candle c from the anchor on gets the POC line of its own σ-space
  * volume profile — the '.' cycle's (avwap_replay.js SIGPROF_*, _sigmaProfile):
@@ -17,11 +17,24 @@
  * POC lines drawn there, each counted once. As the lines, it uses each POC as of
  * `top`, so it moves when they do.
  *
- * Picks view (the second Shift+N step, chart.js 'dpicks'): an average POC line
+ * Anchor view (the first Shift+N step, chart.js 'danchor'): only the anchor
+ * candle's own line, in yellow — the same POC as the '.' cycle's profile —
+ * with its 70% value area as a faint band (valueArea, as of `top` like the
+ * POC). Clicking it (chart.js _pocMore) adds the 100%, 25% and 10% value
+ * areas, stacking brighter toward the POC.
+ *
+ * History view (the second step, 'dhist'): the same line with every POC it
+ * had before (pocRuns), orange, each from the anchor to the last bar it was
+ * the POC. Clicking it carries each old level (once) on to `top`, dashed
+ * pale blue, stronger the longer its line (anchor → where it stopped), then
+ * the more bars in all it was the POC for, with an orange
+ * dot where its POC stretch ended.
+ *
+ * Picks view (the fourth Shift+N step, chart.js 'dpicks'): an average POC line
  * from each key candle in [anchor, top] — the mean, at every bar, of the lines
  * of the candles from that one on (the yellow average as if anchored there):
  * from the highest high (red), the lowest low (teal) and the anchor (yellow,
- * the first step's average) when it's neither. The fan's own lines hidden; the
+ * the third step's average) when it's neither. The fan's own lines hidden; the
  * key candles take their line's color.
  *
  * Clicking the fan there (chart.js _pocPickFans) adds the fans themselves: every
@@ -46,6 +59,15 @@ const POC_AVG_WIDTH       = 2;
 const POC_PICK_COLOR      = { max: 'rgba(239,83,80,1)', min: 'rgba(38,166,154,1)', anchor: C_POC_AVG };
 const POC_PICK_WIDTH      = 2;
 const POC_PICK_FAN_RGB    = { max: '255,70,70', min: '0,220,200', anchor: VP_RGB_DEFAULT };
+const POC_HIST_ALPHA      = 0.55;   // the anchor's earlier POC lines (anchor view, clicked)
+const POC_VA_PCT          = 0.7;    // value area share (as the '.' profile's)
+const POC_VA_LEVELS       = [1, 0.7, 0.25, 0.1];   // the value areas shown when clicked, widest first
+const POC_VA_FILL         = 0.07;   // the band between its edges (anchor view)
+const POC_EXT_RGB         = '150,190,255';   // carried-on old POCs (history view, clicked): pale blue
+const POC_EXT_ALPHA       = [0.12, 0.85];    // their opacity, shortest … longest-lived level
+const POC_EXT_WIDTH       = [1, 2.5];        // their width, likewise
+const POC_EXT_LEN_W       = 0.65;            // strength share from line length (the rest: bars as POC)
+const POC_EXT_DOT         = 2.5;             // px radius of the dot where a level stopped being the POC
 const POC_HIT_PAD         = 4;      // px around the fan's lines that count as on it
 
 export class PocFan {
@@ -117,6 +139,61 @@ export class PocFan {
     return vol > 0 ? (e._cumPV[i] - (c > 0 ? e._cumPV[c - 1] : 0)) / vol : NaN;
   }
 
+  /** The anchor line's value areas as of `top`, in σ: { [pct]: { lo, hi } }
+   * for each of POC_VA_LEVELS — the bin edges around its POC holding that
+   * share of the volume, grown outward one
+   * bin at a time toward the busier side (as avwap_replay.js _vpPocValueArea,
+   * so it matches the '.' profile's). null before it has a POC. */
+  valueArea(top) {
+    if (this._va?.top === top) return this._va.va;
+    const e = this.engine, a = this.a, L = this.lines[0], atr = e._getAtr(SIGPROF_ATR);
+    const nb = Math.round(2 * SIGPROF_Z / SIGPROF_STEP), zMin = -SIGPROF_Z, bins = new Float64Array(nb);
+    for (let i = a + SIGPROF_WARMUP; L && i <= top; i++) {
+      const v = e._volumes[i], m = this.mean(a, i), sd = L.sd[i - a];
+      if (!(v > 0) || Number.isNaN(m) || Number.isNaN(sd)) continue;
+      const d = Number.isNaN(atr[i]) ? sd : Math.max(sd, SIGPROF_SD_FLOOR_ATR * atr[i]);
+      if (!(d > 0)) continue;
+      let za = (e._lows[i] - m) / d, zb = (e._highs[i] - m) / d;
+      if (zb - za < SIGPROF_STEP) { const mid = (za + zb) / 2; za = mid - SIGPROF_STEP / 2; zb = mid + SIGPROF_STEP / 2; }
+      const k0 = Math.max(0, Math.floor((za - zMin) / SIGPROF_STEP)), k1 = Math.min(nb - 1, Math.floor((zb - zMin) / SIGPROF_STEP));
+      for (let k = k0; k <= k1; k++) {
+        const l = zMin + k * SIGPROF_STEP, ov = Math.min(l + SIGPROF_STEP, zb) - Math.max(l, za);
+        if (ov > 0) bins[k] += v * ov / (zb - za);
+      }
+    }
+    let total = 0, poc = -1;
+    for (let k = 0; k < nb; k++) { total += bins[k]; if (bins[k] > 0 && (poc < 0 || bins[k] > bins[poc])) poc = k; }
+    // One pass outward from the POC, noting the edges as each level is reached.
+    let va = null;
+    if (poc >= 0) {
+      va = {};
+      let lo = poc, hi = poc, acc = bins[poc];
+      for (const pct of [...POC_VA_LEVELS].sort((x, y) => x - y)) {
+        while (acc < total * pct * (1 - 1e-12) && (lo > 0 || hi < nb - 1)) {
+          const below = lo > 0 ? bins[lo - 1] : -1, above = hi < nb - 1 ? bins[hi + 1] : -1;
+          if (above >= below) acc += bins[++hi]; else acc += bins[--lo];
+        }
+        va[pct] = { lo: zMin + lo * SIGPROF_STEP, hi: zMin + (hi + 1) * SIGPROF_STEP };
+      }
+    }
+    this._va = { top, va };
+    return va;
+  }
+
+  /** Every POC line L has had up to `top`: the stretches of bars its POC
+   * stayed in one bin, oldest first — { z, end, bars } with end the last bar
+   * of the stretch (the newest ends at top) and bars its length. */
+  pocRuns(L, top) {
+    const runs = [];
+    for (let i = L.c; i <= top; i++) {
+      const k = L.poc[i - L.c];
+      if (k < 0) continue;
+      const z = -SIGPROF_Z + (k + 0.5) * SIGPROF_STEP, r = runs.at(-1);
+      if (r && r.z === z) { r.end = i; r.bars++; } else runs.push({ z, end: i, bars: 1 });
+    }
+    return runs;
+  }
+
   /** Line L's POC as of `top`, in σ from its aVWAP (NaN if it has none yet). */
   zAt(L, top) {
     const k = top >= L.c ? L.poc[top - L.c] : -1;
@@ -165,6 +242,122 @@ export class PocFanPrimitive {
     if ((this._series.priceScale().options().mode ?? 0) === 0) {
       const y1 = this._series.priceToCoordinate(1), y2 = this._series.priceToCoordinate(2);
       if (y1 != null && y2 != null) { const k = y2 - y1, c = y1 - k; toY = p => c + k * p; }
+    }
+    if (P.view === 'anchor' || P.view === 'hist') {
+      // Only the anchor's own line (always computed: stride counts from it).
+      // 'anchor': with its value area (P.more, clicked on: every level of
+      // POC_VA_LEVELS). 'hist': with every POC it had before, one line per
+      // stretch of bars the POC stayed in one bin, from the anchor to the last
+      // bar of that stretch (P.more, clicked on: carried on to `top`, dashed).
+      const L = fan.lines[0];
+      if (!L || Number.isNaN(fan.zAt(L, top))) return;
+      const hist = P.view === 'hist';
+      const runs = fan.pocRuns(L, top);              // [{ z, end }], oldest first
+      const cur = runs.at(-1);
+      // Old POCs, the current one's left out. Carried on (P.more): each level
+      // once (its last stretch), weighted by all the bars it was the POC for.
+      const old = [];
+      if (hist) {
+        const total = new Map();
+        for (const r of runs) total.set(r.z, (total.get(r.z) ?? 0) + r.bars);
+        const seen = new Set([cur.z]);
+        for (let k = runs.length - 2; k >= 0; k--) {
+          if (P.more && seen.has(runs[k].z)) continue;
+          seen.add(runs[k].z);
+          old.unshift({ ...runs[k], total: total.get(runs[k].z) });
+        }
+      }
+      // Extension strength: mostly how long the old line is (anchor → where it
+      // stopped, POC_EXT_LEN_W), then how many bars in all it was the POC (√).
+      const maxLen = Math.max(1, ...old.map(r => r.end - L.c)), maxBars = Math.max(1, ...old.map(r => r.total));
+      const strength = r => POC_EXT_LEN_W * (r.end - L.c) / maxLen + (1 - POC_EXT_LEN_W) * Math.sqrt(r.total / maxBars);
+      const cols = { xs, lo: new Float64Array(xs.length).fill(Infinity), hi: new Float64Array(xs.length).fill(-Infinity),
+        half: ts.options().barSpacing / 2 };
+      this._cols = cols;
+      this._anchorLine = [];           // [bar, price] of the current line, as drawn — for checks
+      this._anchorRuns = hist ? [...old, cur] : [cur];   // for checks
+      const vaAll = hist ? null : fan.valueArea(top);
+      const levels = !vaAll ? [] : P.more ? POC_VA_LEVELS : [POC_VA_PCT];
+      this._anchorVa = {};             // pct → [[bar, low, high]] prices, as drawn — for checks
+      const mark = (q, y) => { if (y < cols.lo[q]) cols.lo[q] = y; if (y > cols.hi[q]) cols.hi[q] = y; };
+      // One line at z from the anchor to bar `end`; returns its [bar, price] points.
+      const path = (ctx, z, end, begin = L.c) => {
+        const pts = [];
+        ctx.beginPath();
+        let pen = false;
+        for (let i = Math.max(begin, from); i <= Math.min(end, to); i++) {
+          const q = i - from, x = xs[q], sd = L.sd[i - L.c];
+          const p = sd > 0 ? fan.mean(L.c, i) + z * sd : NaN;
+          const y = !Number.isNaN(p) && x != null ? toY(p) : null;
+          if (y == null) { pen = false; continue; }
+          mark(q, y);
+          pts.push([i, p]);
+          if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; }
+        }
+        ctx.stroke();
+        return pts;
+      };
+      target.useMediaCoordinateSpace(({ context: ctx }) => {
+        ctx.save();
+        ctx.lineJoin = 'round';
+        // Value area bands: faint, so nested ones stack brighter toward the POC.
+        for (const pct of levels) {
+          const va = vaAll[pct];
+          if (!va) continue;
+          const lo = [], hi = [], got = this._anchorVa[pct] = [];
+          for (let i = Math.max(L.c, from); i <= to; i++) {
+            const q = i - from, x = xs[q], sd = L.sd[i - L.c], m = fan.mean(L.c, i);
+            if (!(sd > 0) || x == null || Number.isNaN(m)) continue;
+            const yl = toY(m + va.lo * sd), yh = toY(m + va.hi * sd);
+            if (yl == null || yh == null) continue;
+            lo.push([x, yl]); hi.push([x, yh]);
+            mark(q, yl); mark(q, yh);  // clicks in the band count
+            got.push([i, m + va.lo * sd, m + va.hi * sd]);
+          }
+          if (lo.length < 2) continue;
+          ctx.fillStyle = `rgba(${SIGPROF_POC_RGB},${POC_VA_FILL})`;
+          ctx.beginPath();
+          hi.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          for (let k = lo.length - 1; k >= 0; k--) ctx.lineTo(lo[k][0], lo[k][1]);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // Old POC lines: solid orange while they were the POC, then (clicked
+        // on) dashed pale blue to now — stronger the longer its line, then the
+        // more bars it was the POC (see strength) — with an orange dot where
+        // it stopped. Extensions first, so the orange draws over them.
+        this._anchorExt = [];          // [z, strength] per extension, for checks
+        if (P.more) {
+          ctx.setLineDash([5, 4]);
+          for (const r of old) {
+            if (r.end >= top) continue;
+            const k = strength(r);
+            ctx.strokeStyle = `rgba(${POC_EXT_RGB},${(POC_EXT_ALPHA[0] + (POC_EXT_ALPHA[1] - POC_EXT_ALPHA[0]) * k).toFixed(3)})`;
+            ctx.lineWidth = POC_EXT_WIDTH[0] + (POC_EXT_WIDTH[1] - POC_EXT_WIDTH[0]) * k;
+            path(ctx, r.z, top, r.end);
+            this._anchorExt.push([r.z, k]);
+          }
+          ctx.setLineDash([]);
+        }
+        ctx.strokeStyle = `rgba(${VP_RGB_DEFAULT},${POC_HIST_ALPHA})`;
+        ctx.lineWidth = 1;
+        for (const r of old) {
+          const pts = path(ctx, r.z, r.end);
+          const last = pts.at(-1);
+          if (P.more && last && last[0] === r.end) {
+            const x = xs[last[0] - from], y = toY(last[1]);
+            if (x != null && y != null) {
+              ctx.fillStyle = `rgba(${VP_RGB_DEFAULT},0.9)`;
+              ctx.beginPath(); ctx.arc(x, y, POC_EXT_DOT, 0, 2 * Math.PI); ctx.fill();
+            }
+          }
+        }
+        ctx.strokeStyle = C_POC_AVG;
+        ctx.lineWidth = POC_AVG_WIDTH;
+        this._anchorLine = path(ctx, cur.z, top);
+        ctx.restore();
+      });
+      return;
     }
     const lines = fan.lines.filter(L => L.c <= to && !Number.isNaN(fan.zAt(L, top)));
     const alpha = Math.max(POC_FAN_ALPHA[0], Math.min(POC_FAN_ALPHA[1], POC_FAN_ALPHA_SCALE / Math.sqrt(lines.length)));
