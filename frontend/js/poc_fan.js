@@ -26,7 +26,7 @@
  * History view (the second step, 'dhist'): the same line with every POC it
  * had before (pocRuns), orange, each from the anchor to the last bar it was
  * the POC. Clicking it carries each old level (once) on to `top`, dashed
- * pale blue, stronger the longer its line (anchor → where it stopped), then
+ * orange, stronger the longer its line (anchor → where it stopped), then
  * the more bars in all it was the POC for, with an orange
  * dot where its POC stretch ended.
  *
@@ -63,7 +63,8 @@ const POC_HIST_ALPHA      = 0.55;   // the anchor's earlier POC lines (anchor vi
 const POC_VA_PCT          = 0.7;    // value area share (as the '.' profile's)
 const POC_VA_LEVELS       = [1, 0.7, 0.25, 0.1];   // the value areas shown when clicked, widest first
 const POC_VA_FILL         = 0.07;   // the band between its edges (anchor view)
-const POC_EXT_RGB         = '150,190,255';   // carried-on old POCs (history view, clicked): pale blue
+const POC_EXT_RGB         = VP_RGB_DEFAULT;  // carried-on old POCs (history view, clicked): orange, dashed
+const POC_CUR_WIDTH       = 2.5;             // the current POC line in the history view
 const POC_EXT_ALPHA       = [0.12, 0.85];    // their opacity, shortest … longest-lived level
 const POC_EXT_WIDTH       = [1, 2.5];        // their width, likewise
 const POC_EXT_LEN_W       = 0.65;            // strength share from line length (the rest: bars as POC)
@@ -323,7 +324,7 @@ export class PocFanPrimitive {
           ctx.fill();
         }
         // Old POC lines: solid orange while they were the POC, then (clicked
-        // on) dashed pale blue to now — stronger the longer its line, then the
+        // on) dashed orange to now — stronger the longer its line, then the
         // more bars it was the POC (see strength) — with an orange dot where
         // it stopped. Extensions first, so the orange draws over them.
         this._anchorExt = [];          // [z, strength] per extension, for checks
@@ -352,8 +353,10 @@ export class PocFanPrimitive {
             }
           }
         }
-        ctx.strokeStyle = C_POC_AVG;
-        ctx.lineWidth = POC_AVG_WIDTH;
+        // The current POC: yellow in the anchor view; in the history view
+        // orange like the old ones, but solid and thicker.
+        ctx.strokeStyle = hist ? `rgba(${VP_RGB_DEFAULT},1)` : C_POC_AVG;
+        ctx.lineWidth = hist ? POC_CUR_WIDTH : POC_AVG_WIDTH;
         this._anchorLine = path(ctx, cur.z, top);
         ctx.restore();
       });

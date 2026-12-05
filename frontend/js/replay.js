@@ -28,6 +28,7 @@ let indicatorColumns  = {};        // {indicatorName: [col, ...]} from the lates
 let segmentIndicators = {};        // {indicatorName: segmentType} — subset of indicatorColumns that's segment-backed (FVG/OB/BoS_CHoCH/liquidity/gaps), routed to setSegmentVisible instead of setIndicatorVisible
 let hiddenIndicators  = new Set(); // indicator names currently hidden, for the active ind_conf
 let currentIndConf    = null;
+let currentTicker     = null;   // for the '*' screenshot's file name
 let _lastChartX     = null;  // last known mouse x over the chart, in #chart-local px — for '.' hover-anchor
 let _lastChartY     = null;  // last known mouse y over the chart, in #chart-local px — for Alt+Space measurement
 let _measureActive  = false; // mid live-measurement (started by Alt+Click or Alt+Space)
@@ -137,6 +138,7 @@ export function initReplay(ticker, timeframe, indConf, restoreDate = null, win =
   indicatorColumns  = {};
   segmentIndicators = {};
   currentIndConf    = indConf;
+  currentTicker     = ticker;
   hiddenIndicators  = _loadHiddenIndicators(indConf);
 
   chart = new ChartManager(document.getElementById('chart'));
@@ -398,6 +400,15 @@ function _wireControls() {
     if (document.activeElement?.tagName === 'INPUT') return;
     if (!chart || !N) return;
 
+    // '*' — save the chart (every pane, with what's drawn on it; no crosshair)
+    // as a PNG named after the ticker and the current bar's date.
+    if (e.key === '*' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      const date = (bars[current]?.Date || bars[current]?.date || '').slice(0, 10);
+      chart.saveScreenshot(`${currentTicker || 'chart'}${date ? '_' + date : ''}.png`);
+      return;
+    }
+
     // e.code (physical key), not e.key, for the period key: e.altKey makes
     // it the aVWAP fan, e.ctrlKey / e.metaKey the ranked fan.
     // Undo: Shift+X (capital X — lowercase letters start a ticker search in
@@ -567,6 +578,7 @@ function _wireControls() {
     if (!e.shiftKey && chart.cycleAnchorColorAt(cx, cy)) return;
     // Then, plain only: the Shift+N key-candle step — its fans on / off.
     if (!e.shiftKey && chart.togglePocPickFansAt(cx, cy)) return;
+    if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
     if (!chart.toggleProfileAt(cx, cy, e.shiftKey) && !e.shiftKey) chart.toggleFanSrAt(cx, cy);
   });
 
@@ -683,7 +695,7 @@ function _wireKeys() {
         chart.cycleCandleMode(_lastChartX, sliced);
       }
     }
-    // Shift+N — the POC fan (chart.js DIST_MODES): the anchor's POC line + value area → + its old POCs → every line → the average
+    // Shift+N — the POC fan (chart.js DIST_MODES): the anchor's POC line + value area → + its old POCs
     // POC from each key candle → standard. Same anchoring and ',' ranges as Shift+K; keeps
     // the current whole / sliced drawing (Shift+K / Shift+J switch it).
     if (e.key === 'N' && !ctrl && !e.altKey) {
@@ -696,6 +708,12 @@ function _wireKeys() {
       } else {
         chart.cycleCandleMode(_lastChartX, sliced, 'dist');
       }
+    }
+    // Shift+H — aVWAP density profile from the candle under the mouse; again
+    // over the same candle: equal weight, then off. Click it: heatmap → moving heatmap → bars.
+    if (e.key === 'H' && !ctrl && !e.altKey) {
+      e.preventDefault();
+      if (_lastChartX != null) chart.toggleDensityAtX(_lastChartX);
     }
     // Shift+V — same toggle as the Volume row in the show/hide panel.
     if (e.key === 'V' && !ctrl && !e.altKey) {

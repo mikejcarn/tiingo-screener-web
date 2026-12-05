@@ -344,6 +344,16 @@ button:hover { background: var(--c-hover); }
   overflow: hidden;
 }
 #chart { width: 100%; height: 100%; position: relative; }
+/* '*' screenshot confirmation (chart.js _toast) */
+.chart-toast {
+  position: absolute; top: 12px; left: 50%; transform: translate(-50%, -6px);
+  z-index: 20; pointer-events: none;
+  padding: 6px 14px; border-radius: 4px;
+  background: rgba(20, 20, 20, 0.92); border: 1px solid rgba(38, 166, 154, 0.8);
+  color: #ddd; font-size: 12px; white-space: nowrap;
+  opacity: 0; transition: opacity 0.25s, transform 0.25s;
+}
+.chart-toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 .chart-measure-box {
   position: absolute;

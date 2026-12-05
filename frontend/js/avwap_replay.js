@@ -2972,7 +2972,7 @@ export class DynamicVWAPEngine {
   undoManualAnchor() {
     const last = this._manualOrder.pop();
     if (last === undefined) return null;
-    if (last?.candle) return last;           // chart-level step (Shift+K candle mode) — chart.js restores it
+    if (last?.candle || last?.density) return last;   // chart-level step (Shift+K / Shift+N candle mode, Shift+H profile) — chart.js restores it
     if (last?.fan) {                         // a whole fan is one undo step
       this._removeFan(last.fan);
       this._manualFans = this._manualFans.filter(f => f !== last.fan);

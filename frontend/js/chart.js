@@ -29,6 +29,7 @@ import { buildQqemod } from './qqemod.js';
 import { computeLambdaRatio, detectLambdaSide, LAMBDA_COLORS, LAMBDA_BAND_COLORS } from './lambda_ratio.js';
 import { FanDist } from './fan_dist.js';
 import { PocFan, PocFanPrimitive } from './poc_fan.js';
+import { FanDensityPrimitive } from './avwap_density.js';
 import { OBZoneSeries } from './ob_zone_series.js';
 import { FVGZoneSeries } from './fvg_zone_series.js';
 import { GapZoneSeries } from './gap_zone_series.js';
@@ -257,16 +258,16 @@ const sigmaEdgeOf = z => {
 //              area. A click adds the 100 / 25 / 10% areas (_pocMore) and back.
 //   'dhist'    the same line with every POC it had before (view 'hist'). A
 //              click carries those on to the current bar (_pocMore) and back.
-//   'dpoc'     the POC fan (poc_fan.js), unlike the rest:
+//   'dpoc'     (out of the cycle) the POC fan (poc_fan.js):
 //              candles stay standard (the anchor's is yellow); the σ-space POC
 //              line of every candle from the anchor on is drawn instead.
-//   'dpicks'   the same fan's average POC from each key candle (poc_fan.js
+//   'dpicks'   (out of the cycle) the same fan's average POC from each key candle (poc_fan.js
 //              picks): highest high red, lowest low teal, the anchor yellow.
 //              A click on it adds their fans (_pocPickFans) and back.
 // The other modes above are out of the cycle for now (their code is kept):
 // add them back to DIST_MODES to restore them.
 const C_UP_DOWN_PICK    = { max: 'rgba(239,83,80,1)', min: 'rgba(38,166,154,1)' };
-const DIST_MODES        = ['standard', 'danchor', 'dhist', 'dpoc', 'dpicks'];   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
+const DIST_MODES        = ['standard', 'danchor', 'dhist'];   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
 const DIST_MEASURE_LABEL = { vol: 'crossed vol', volfrac: 'vol share', wick: 'wick−body', wickfrac: 'wick share', liq: 'crossed liq', liqfrac: 'liq share' };
 const DIST_MEASURE_RGB  = { vol: RGB_VOLUME.split(',').map(Number), volfrac: RGB_VOLUME.split(',').map(Number), wick: [196, 192, 184], wickfrac: [160, 160, 160], liq: [90, 170, 255], liqfrac: [90, 170, 255] };
 const DIST_BEYOND_FULL  = 1;
@@ -587,6 +588,8 @@ export class ChartManager {
     this._candles.attachPrimitive(this._candleSlicePrim);
     this._pocFanPrim = new PocFanPrimitive(this);   // Shift+N POC fan, draws _pocFan
     this._candles.attachPrimitive(this._pocFanPrim);
+    this._fanDensPrim = new FanDensityPrimitive(this);   // Shift+H aVWAP density profile, draws _fanDens
+    this._candles.attachPrimitive(this._fanDensPrim);
 
 
     // Overlay series — transparent body, thick wicks/borders at divergence pivot bars
@@ -836,6 +839,10 @@ export class ChartManager {
     this._candles.setData(candles);
     this._candleSlicePrim?.update();
     this._pocFanPrim?.update();
+    // Shift+H density profile: from its anchor to this bar, once the anchor is revealed.
+    const da = this._densAnchor;
+    this._fanDens = da != null && da <= n ? { a: da, top: n, equal: !!this._densEqual, view: this._densView ?? 'bars' } : null;
+    this._fanDensPrim?.update();
     for (const [col, series] of Object.entries(this._paneSeries)) {
       series.setData(this._paneData[col].slice(0, n + 1));
     }
@@ -1239,6 +1246,31 @@ export class ChartManager {
     return true;
   }
 
+  /** Shift+H over a candle: the aVWAP density profile from it (avwap_density.js).
+   * Again over the same candle steps volume-weighted → equal weight → off;
+   * over another candle moves it there, volume-weighted. */
+  toggleDensityAtX(x) {
+    const i = this.barIndexAtX(x);
+    if (i == null) return;
+    // Placing or moving it is an undo step (Shift+X / Ctrl+Z put back the one before).
+    if (this._densAnchor !== i) {
+      this._engine?.pushUndoStep({ density: { anchor: this._densAnchor ?? null, equal: !!this._densEqual } });
+      this._densAnchor = i; this._densEqual = false;
+    }
+    else if (!this._densEqual) this._densEqual = true;
+    else { this._densAnchor = null; this._densEqual = false; }
+    if (this._curN >= 0) this.reveal(this._curN);
+  }
+
+  /** Click at chart-local (x, y) on the Shift+H profile: bars → heatmap →
+   * moving heatmap → bars. True if it was hit. */
+  toggleDensityWeightAt(x, y) {
+    if (!this._fanDens || !this._fanDensPrim?.hitTest(x, y)) return false;
+    this._densView = { bars: 'heat', heat: 'moving', moving: 'bars' }[this._densView ?? 'bars'];
+    if (this._curN >= 0) this.reveal(this._curN);
+    return true;
+  }
+
   /** Click at chart-local (x, y) on a '.' / Shift+. anchor or Alt+. fan candle: its next base color. True if one was hit. */
   cycleAnchorColorAt(x, y) {
     const hit = !!this._engine?.cycleAnchorColorAt(x, y);
@@ -1259,6 +1291,12 @@ export class ChartManager {
     const r = this._engine.undoManualAnchor();
     if (r?.candle) {                         // a Shift+K step — restore the state before it
       this._setCandleState(r.candle.mode, r.candle.refIdx, r.candle.endIdx, !!r.candle.sliced);
+      return null;
+    }
+    if (r?.density) {                        // a Shift+H placement — restore the profile before it
+      this._densAnchor = r.density.anchor;
+      this._densEqual = r.density.equal;
+      if (this._curN >= 0) this.reveal(this._curN);
       return null;
     }
     this._refreshCandleTint();
@@ -1315,7 +1353,8 @@ export class ChartManager {
     // Switching a coloring on (from standard) or re-anchoring it is an undo
     // step (Shift+X / Ctrl+Z restore `prev`); cycling σ → relvol → standard
     // on the same anchor isn't.
-    if ((prev.mode === 'standard' && this._candleMode !== 'standard') || newCandle) {
+    // Switching from the other cycle (Shift+K ↔ Shift+N) is one too.
+    if ((prev.mode === 'standard' && this._candleMode !== 'standard') || newCandle || (at < 0 && prev.mode !== 'standard')) {
       this._engine?.pushUndoStep({ candle: prev });
     }
     const mode = this._candleMode;
@@ -1875,6 +1914,40 @@ export class ChartManager {
     const r = barIdx != null && this._engine.cycleFanAt(barIdx, kind);
     if (r) this._refreshCandleTint();
     return r;
+  }
+
+  /** Download the chart as a PNG (lightweight-charts takeScreenshot: every
+   * pane with its series and primitives, without the crosshair). */
+  saveScreenshot(filename) {
+    if (!this._chart) return;
+    this._chart.takeScreenshot().toBlob(blob => {
+      if (!blob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      // Browsers don't tell a page where the file went, only that it was handed
+      // to the downloads, so the message names the file and the usual place.
+      this._toast(`Screenshot saved: ${filename} — in your browser's Downloads folder`);
+    }, 'image/png');
+  }
+
+  /** A brief message over the top of the chart, fading out after a few seconds. */
+  _toast(msg) {
+    this._toastEl?.remove();
+    clearTimeout(this._toastTimer);
+    const el = this._toastEl = document.createElement('div');
+    el.className = 'chart-toast';
+    el.textContent = msg;
+    this._container.appendChild(el);
+    requestAnimationFrame(() => el.classList.add('show'));
+    this._toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+      setTimeout(() => el.remove(), 400);
+    }, 3000);
   }
 
   /** Show/hide the volume pane. */
