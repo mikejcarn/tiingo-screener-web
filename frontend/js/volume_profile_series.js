@@ -12,7 +12,9 @@
  * diffNegRgb, diffColors, diffAlpha, diffNegAlpha, diffAlphas, pocRgb (overrides the POC line's color),
  * vaHide / pocBand / pocBandRgb / pocBandAlpha (heatmap style: drop the bands outside vah/val instead of
  * dimming them, no VAH/VAL lines; the band holding price pocBand in pocBandRgb at pocBandAlpha),
- * dualHideLvn (dual heatmap: the indigo, below-midpoint side not drawn) } at the
+ * dualHideLvn (dual heatmap: the indigo, below-midpoint side not drawn), dualRgb ([above, below]
+ * the midpoint: other colors for the dual histogram's two sides) and dualLvnAlpha (the below side's
+ * opacity factor) } at the
  * anchor's start and end bar, same
  * start/end convention as the other zone series.
  * lo/bs are the histogram's price origin and bin size, bins the per-bin
@@ -97,7 +99,7 @@ export function heatmapCells(d) {
     lo, bs, bins, poc, vah, val, showHistogram, dualHistogram, heatmapEmphasis, heatmapOpacity,
     heatmapContrast, heatmapLocality, nodeWindow, histogramGrayscale, directionalColor, dir,
     wickUpper, wickLower, wickRgb, diffBins, diffPosRgb, diffNegRgb, diffColors, diffAlpha,
-    diffNegAlpha, diffAlphas, vaHide, pocBand, pocBandRgb, pocBandAlpha, dualHideLvn,
+    diffNegAlpha, diffAlphas, vaHide, pocBand, pocBandRgb, pocBandAlpha, dualHideLvn, dualRgb, dualLvnAlpha,
   } = d;
   if (lo == null || bs == null || !bins || !bins.length) return cells;
   const maxBin = Math.max(...bins);
@@ -129,8 +131,8 @@ export function heatmapCells(d) {
         // Diverging: orange above half the POC's volume, indigo below.
         const t = intensityOf(v, i, false);
         if (dualHideLvn && t < 0.5) continue;
-        const c = t >= 0.5 ? (histogramGrayscale ? RGB_GRAYSCALE : RGB_DEFAULT) : RGB_LVN_DEFAULT;
-        cells.push({ i, rgb: c, a: Math.abs(t - 0.5) * 2 * heatCeiling });
+        const c = t >= 0.5 ? (dualRgb?.[0] ?? (histogramGrayscale ? RGB_GRAYSCALE : RGB_DEFAULT)) : (dualRgb?.[1] ?? RGB_LVN_DEFAULT);
+        cells.push({ i, rgb: c, a: Math.abs(t - 0.5) * 2 * heatCeiling * (t < 0.5 ? (dualLvnAlpha ?? 1) : 1) });
         continue;
       }
       if (v <= 0 && !lvnEmphasis) continue;
@@ -192,7 +194,7 @@ export class VolumeProfileRenderer {
       heatmapEmphasis, heatmapOpacity, heatmapContrast, heatmapLocality, nodeWindow,
       histogramGrayscale, wickUpper, wickLower, wickRgb, wickAlpha,
       diffBins, diffPosRgb, diffNegRgb, diffColors, diffAlpha, diffNegAlpha, diffAlphas, pocRgb,
-      vaHide, pocBand, pocBandRgb, pocBandAlpha, dualHideLvn,
+      vaHide, pocBand, pocBandRgb, pocBandAlpha, dualHideLvn, dualRgb, dualLvnAlpha,
     } = first.originalData;
     if (lo == null || bs == null || !bins || !bins.length) return;
 
@@ -302,8 +304,9 @@ export class VolumeProfileRenderer {
         // above half the POC's, an indigo bar where it's below, its length
         // how far past the midpoint. No VA dimming, same as LVN emphasis.
         // Zero-volume bins included (full-length indigo).
-        const hvnFill = `rgba(${histogramGrayscale ? RGB_GRAYSCALE : RGB_DEFAULT},${baseOpacity})`;
-        const lvnFill = `rgba(${RGB_LVN_DEFAULT},${baseOpacity})`;
+        // dualRgb / dualLvnAlpha (optional): other colors for the two sides.
+        const hvnFill = `rgba(${dualRgb?.[0] ?? (histogramGrayscale ? RGB_GRAYSCALE : RGB_DEFAULT)},${baseOpacity})`;
+        const lvnFill = `rgba(${dualRgb?.[1] ?? RGB_LVN_DEFAULT},${baseOpacity * (dualLvnAlpha ?? 1)})`;
         forEachBin((v, top, bottom, inVA, i) => {
           const h  = Math.max(bottom - top, vr);
           const hx = Math.max(0, intensityOf(v, i, false) - 0.5) * 2 * maxWidth;

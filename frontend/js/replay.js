@@ -467,6 +467,14 @@ function _wireControls() {
       chartEl.style.cursor = '';
       return;
     }
+    // Alt+, — a '<' volume profile's high / low pair; again over it steps
+    // both halves through the profile's modes, then removes it (see
+    // avwap_replay.js cyclePairAt).
+    if (e.code === 'Comma' && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+      e.preventDefault();
+      if (_lastChartX != null) chart.cyclePairAtX(_lastChartX);
+      return;
+    }
     // Ctrl+, — the '<' Volume Profile drawn as a heatmap (each level a band
     // across the span, its value as opacity), same modes; after ',' —
     // across the marked range. Ctrl+, again over its anchor (or a ranged
@@ -709,8 +717,15 @@ function _wireKeys() {
         chart.cycleCandleMode(_lastChartX, sliced, 'dist');
       }
     }
-    // Shift+H — aVWAP density profile from the candle under the mouse; again
-    // over the same candle: equal weight, then off. Click it: heatmap → moving heatmap → bars.
+    // Alt+H — the auto high / low density pair (re-anchors itself in replay
+    // at the latest confirmed swing high / low). Again turns it off.
+    if (e.code === 'KeyH' && e.altKey && !ctrl && !e.shiftKey) {
+      e.preventDefault();
+      chart.toggleAutoDensityPair();
+    }
+    // Shift+H — aVWAP density profile from the candle under the mouse (several
+    // can be shown); again over its candle: equal weight, then off. Click
+    // one: heatmap → moving heatmap → bars.
     if (e.key === 'H' && !ctrl && !e.altKey) {
       e.preventDefault();
       if (_lastChartX != null) chart.toggleDensityAtX(_lastChartX);

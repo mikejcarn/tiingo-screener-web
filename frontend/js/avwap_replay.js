@@ -264,7 +264,7 @@ const FAN_SLOPE_ALPHA_MAX   = 0.6;
 // is, for its anchor) — colored by slope like 'slope', with the fan's
 // first candle's own average aVWAP on top: neon green where the bar closed
 // above it, magenta where below (the σ candle coloring's extremes).
-const FAN_MODES             = ['amber', 'pv', 'flat', 'slope', 'avg'];
+const FAN_MODES             = ['amber', 'pv', 'flat', 'slope'];   // 'avg' taken out of the cycle (code kept): add it back to restore
 // Volume-at-price bins for _stdevCloudData's histogram.
 const FAN_VP_BINS         = 100;
 // Ctrl+. 'rank' fan — the same full aVWAP set, every line ranked by how it
@@ -365,6 +365,8 @@ const LINE_ALPHA          = 0.95;
 const LINE_BASE = [
   null,
   { rgb: '150,150,150', line: LINE_ALPHA, candle: 1 },     // grey
+  { rgb: '190,190,190', line: LINE_ALPHA, candle: 1 },     // mid grey
+  { rgb: '230,230,230', line: LINE_ALPHA, candle: 1 },     // light grey (the plain grey is dim on a fan's faint lines)
   { rgb: '70,130,255',  line: LINE_ALPHA, candle: 1 },     // blue
   { rgb: '250,128,114', line: LINE_ALPHA, candle: 1 },     // salmon
   { rgb: '130,220,140', line: LINE_ALPHA, candle: 1 },     // pastel green
@@ -693,8 +695,8 @@ class FanPrimitive {
     const xs = new Float64Array(to - from + 1);
     for (let i = from; i <= to; i++) xs[i - from] = ts.logicalToCoordinate(i) ?? NaN;
     const cumPV = eng._cumPV, cumVol = eng._cumVol, series = this._series;
-    // 'rank' fan: per-bar y extent of its lines, for hitTest.
-    const cols = fan.kind === 'rank'
+    // 'rank' fan (and an Alt+. fan in 'flat'): per-bar y extent of its lines, for hitTest.
+    const cols = fan.kind === 'rank' || fan.colorMode === 'flat'
       ? { xs, lo: new Float64Array(to - from + 1).fill(Infinity), hi: new Float64Array(to - from + 1).fill(-Infinity),
           half: xs.length > 1 ? Math.abs(xs[1] - xs[0]) / 2 : 4 }
       : null;
@@ -712,7 +714,7 @@ class FanPrimitive {
     // Style buckets: key -> {style, width, order, path}
     const buckets = new Map();
     // 'flat' mode: per-bar sum / count of every drawn line, for the average aVWAP.
-    const avg = fan.colorMode === 'flat' ? { sum: new Float64Array(to - from + 1), cnt: new Uint32Array(to - from + 1) } : null;
+    const avg = fan.colorMode === 'flat' && !fan.greyOnly ? { sum: new Float64Array(to - from + 1), cnt: new Uint32Array(to - from + 1) } : null;
     // 'slope' mode: a path per direction and level (see FAN_SLOPE_*).
     const slope = fan.colorMode === 'slope' || fan.colorMode === 'avg'
       ? { paths: FAN_SLOPE_STYLES.map(lvls => lvls.map(() => new Path2D())), atr: eng._getAtr(FAN_SLOPE_ATR) }
@@ -986,6 +988,9 @@ function sigWickImbalance(upW, wickW) {
 // map and rejection vs acceptance pure white (as the '<' wick / rejection
 // peaks), the split wick map its side's full red / teal.
 const SIGPROF_POC_OWN_ALPHA = 0.8;
+// The high / low pair step of the '<', Ctrl+, and σ-space profiles (see _showPair).
+const PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };
+const PAIR_DIM = 0.4;   // a pair's lesser kind of level (the LVN side of 'both', ...), as a share of the opacity
 const C_SIGPROF_POC_WHITE   = '255,255,255';
 /** { rgb, alpha } of a σ-space step's POC band at bin k (see SIGPROF_POC_OWN_ALPHA). */
 function sigmaPocStyle(mode, sp, k, view) {
@@ -1109,6 +1114,8 @@ function sigmaStyle(e, sp) {
   const pocSt = poc >= 0 ? sigmaPocStyle(e.sigMode, sp, poc, vw) : null;
   const cell = k => {
     if (!(valOf(k) > 0) || (pocOnly && k !== poc) || (va && (k < va.lo || k > va.hi))) return null;
+    // A pair's half (see _showPair): its own red / teal, the POC band solid.
+    if (e.pairRgb) return k === poc ? [e.pairRgb, SIGPROF_POC_OWN_ALPHA] : [e.pairRgb, alphaOf(k)];
     if (k === poc) return [pocSt.rgb, pocSt.alpha];
     const rgb = rgbOf(k);
     return rgb ? [rgb, alphaOf(k)] : null;
@@ -1877,6 +1884,7 @@ export class DynamicVWAPEngine {
 
   /** Tear down one manual anchor's vwap line + any stdev band series + any paired profile + its other-side aVWAP. */
   _removeManualEntry(entry) {
+    for (const kid of Object.values(entry.pairKids ?? {})) this._removeManualEntry(kid);
     if (entry.profileLinePrim) { try { entry.vwap.detachPrimitive(entry.profileLinePrim); } catch (_) {} }
     if (entry.shapePrim) { try { entry.vwap.detachPrimitive(entry.shapePrim); } catch (_) {} }
     if (entry.sigPrim) { try { entry.vwap.detachPrimitive(entry.sigPrim); } catch (_) {} }
@@ -2167,7 +2175,7 @@ export class DynamicVWAPEngine {
     let best = null, bestDist = Infinity;
     for (const id of this._manualOrder) {
       const entry = typeof id === 'string' ? this._manualSeries[id] : null;
-      if (!entry || entry.kind !== kind) continue;
+      if (!entry || entry.kind !== kind || entry.altPair != null) continue;   // Alt+, pairs answer only Alt+,
       const dist = Math.min(Math.abs(entry.anchorIdx - barIdx),
         entry.fixedEnd != null ? Math.abs(entry.fixedEnd - barIdx) : Infinity);
       if (dist <= tolerance && dist <= bestDist) { best = entry; bestDist = dist; }
@@ -2218,6 +2226,7 @@ export class DynamicVWAPEngine {
       if (entry && !entry.shape && !entry.sigProf) { this._showFanShape(entry); return 'cycled'; }
       if (entry && !entry.sigProf) { this._showSigmaProfile(entry); return 'cycled'; }
       if (entry && this._nextSigmaMode(entry)) return 'cycled';
+      if (entry && !entry.pair) { this._showPair(entry); return 'cycled'; }
       if (entry) { this._dropManualEntry(entry); return false; }
     } else if (kind === 'avg') {
       // Shift+. cycles average aVWAP → + its stdev bands → fan shape by σ
@@ -2228,11 +2237,14 @@ export class DynamicVWAPEngine {
       if (entry && !entry.shape && !entry.sigProf) { this._showFanShape(entry); return 'cycled'; }
       if (entry && !entry.sigProf) { this._showSigmaProfile(entry); return 'cycled'; }
       if (entry && this._nextSigmaMode(entry)) return 'cycled';
+      if (entry && !entry.pair) { this._showPair(entry); return 'cycled'; }
       if (entry) { this._dropManualEntry(entry); return false; }
     } else {
       const entry = this._manualEntryAt(anchorIdx, kind);
       if (entry) {
         if (this._cycleProfileMode(entry)) return 'cycled';
+        // '<' / Ctrl+, : the high / low pair after the last mode.
+        if (!entry.lines && !entry.pair) { this._showPair(entry); return 'cycled'; }
         this._dropManualEntry(entry);
         return false;
       }
@@ -2480,6 +2492,7 @@ export class DynamicVWAPEngine {
   /** The color a '.' / Shift+. anchor's own series takes: transparent while
    * the fan shape hides the line or LineStylePrimitive draws it. */
   _lineSeriesColor(entry) {
+    if (entry.pairRgb) return entry.profile ? 'rgba(0,0,0,0)' : `rgba(${entry.pairRgb},0.9)`;   // a pair's half (see _showPair)
     if (entry.shape || (entry.lineStyle ?? 'plain') !== 'plain') return 'rgba(0,0,0,0)';
     const base = LINE_BASE[entry.baseColor ?? 0];
     if (base) return `rgba(${base.rgb},${base.line})`;
@@ -2678,6 +2691,90 @@ export class DynamicVWAPEngine {
   /** Fourth '.' / Shift+.: the σ-space volume profile in place of the fan
    * cloud (see SIGPROF_*); the line shows again (hidden in the fan cloud),
    * as the centerline its bands are measured from. */
+  /** The high / low pair step (last before removal) of a '<' / Ctrl+, profile
+   * or a '.' / Shift+. σ-space profile: the anchor's own drawing gives way to
+   * two of the same kind, from the highest-high candle (red, PAIR_RGB.hi)
+   * and the lowest-low candle (teal, PAIR_RGB.lo) between the anchor and the
+   * current bar — re-anchored as replay makes new extremes (_renderPair).
+   * The '<' / Ctrl+, pair draws the normal volume profile, the σ-space pair
+   * the volume step. The two are the anchor's own (pairKids, not in
+   * _manualOrder): removed with it, not clickable on their own. */
+  _showPair(entry) {
+    entry.pair = true;
+    entry.pairKids = {};
+    const sigma = !!entry.sigProf;
+    for (const side of ['hi', 'lo']) {
+      const kid = this._createManualAnchor(entry.anchorIdx, this._lastN, false,
+        sigma ? (entry.avgOnly ? 'avg' : false) : (entry.heat ? 'heat' : 'vp'), entry.fixedEnd);
+      // Unregistered: drawn through the parent only.
+      const id = Object.keys(this._manualSeries).find(k => this._manualSeries[k] === kid);
+      delete this._manualSeries[id];
+      this._manualOrder.splice(this._manualOrder.indexOf(id), 1);
+      kid.pairRgb = PAIR_RGB[side];
+      kid.pairSide = side;
+      if (sigma) {
+        this._showSigmaProfile(kid);
+      }
+      kid.vwap.applyOptions({ color: this._lineSeriesColor(kid) });
+      entry.pairKids[side] = kid;
+    }
+    // The anchor's own drawing, hidden while the pair stands in for it.
+    entry.vwap.setData([]);
+    if (entry.profile) entry.profile.setData([]);
+    for (const b of entry.bands) { b.upper.setData([]); b.lower.setData([]); }
+    if (entry.sigPrim) { entry._sigProf = null; entry.sigPrim.update(); }
+    if (entry.linePrim) { entry._line = null; entry.linePrim.update(); }
+    entry._vpHit = null;
+    this._renderPair(entry);
+  }
+
+  /** Alt+, over a candle: a '<' volume profile's high / low pair (see
+   * _showPair) there, then the next press over it steps both halves through
+   * the profile's modes — normal → LVN → both → wick map → rejection vs
+   * acceptance → liquidity → liquidity vs volume — and past the last removes
+   * it. Returns true when made or stepped, false once removed. */
+  cyclePairAt(anchorIdx, toIdx) {
+    let found = null;
+    for (const id of this._manualOrder) {
+      const e = typeof id === 'string' ? this._manualSeries[id] : null;
+      if (e?.altPair != null && Math.abs(e.anchorIdx - anchorIdx) <= 2) found = e;
+    }
+    if (!found) {
+      const e = this._createManualAnchor(anchorIdx, toIdx, false, 'vp', null);
+      e.altPair = 0;
+      e.pairMode = VP_MODE_NORMAL;
+      this._showPair(e);
+      return true;
+    }
+    let next = found.pairMode + 1;
+    if (next === VP_MODE_CONNECT) next++;   // lines only — not a profile
+    if (next >= VP_MODE_COUNT) { this._dropManualEntry(found); return false; }
+    found.pairMode = next;
+    this._renderPair(found);
+    return true;
+  }
+
+  /** Bring a pair's two profiles to the current bar, each re-anchored at the
+   * extreme (highest high / lowest low) of [anchor, end]. */
+  _renderPair(entry) {
+    const n = this._lastN, toIdx = entry.fixedEnd != null ? Math.min(entry.fixedEnd, n) : n;
+    let hi = entry.anchorIdx, lo = entry.anchorIdx;
+    for (let i = entry.anchorIdx + 1; i <= toIdx; i++) {
+      if (this._highs[i] > this._highs[hi]) hi = i;
+      if (this._lows[i] < this._lows[lo]) lo = i;
+    }
+    entry.pairAnchors = { hi, lo };   // for checks
+    for (const [side, a] of [['hi', hi], ['lo', lo]]) {
+      const kid = entry.pairKids?.[side];
+      if (!kid) continue;
+      kid.anchorIdx = a;
+      kid.fixedEnd = entry.fixedEnd;
+      if (kid.profile) kid.vpMode = entry.pairMode ?? VP_MODE_NORMAL;   // Alt+, steps the mode (see cyclePairAt)
+      if (entry.anchorIdx > n) { kid.vwap.setData([]); kid.profile?.setData([]); if (kid.sigPrim) { kid._sigProf = null; kid.sigPrim.update(); } continue; }
+      this._renderManualEntry(a, kid);
+    }
+  }
+
   _showSigmaProfile(entry) {
     if (entry.shapePrim) { try { entry.vwap.detachPrimitive(entry.shapePrim); } catch (_) {} }
     entry.shapePrim = null;
@@ -2739,7 +2836,14 @@ export class DynamicVWAPEngine {
       // The POC line, where drawn: '<' normal, and a 'both' heatmap clicked to orange only.
       const pocDrawn = b.poc != null && (!entry.heat || (b.both && entry.lvnHidden));
       const yPoc = pocDrawn ? entry.profile.priceToCoordinate(b.poc) : null;
-      const lineDist = yPoc == null ? Infinity : Math.abs(y - yPoc);
+      let lineDist = yPoc == null ? Infinity : Math.abs(y - yPoc);
+      // Lines only (third '<' view): the value-area lines count as well, and
+      // the hidden bars don't.
+      const linesOnly = !entry.heat && entry.vaView === 2;
+      if (linesOnly) for (const p of [b.lo + b.vaLo * b.bs, b.lo + (b.vaHi + 1) * b.bs]) {
+        const yl = entry.profile.priceToCoordinate(p);
+        if (yl != null) lineDist = Math.min(lineDist, Math.abs(y - yl));
+      }
       // On a value-area level: a heatmap band (its drawn opacity), or inside
       // a '<' bar's drawn length (volume share × the max width).
       const price = entry.profile.coordinateToPrice(y);
@@ -2751,7 +2855,7 @@ export class DynamicVWAPEngine {
           // POC's volume, indigo below (unless hidden).
           const t = k >= 0 && k < b.bins.length ? b.bins[k] / b.max : NaN;
           if (t >= 0.5 || (t < 0.5 && !entry.lvnHidden)) strength = Math.abs(t - 0.5) * 2 * MANUAL_HEAT_OPACITY;
-        } else if (k >= b.vaLo && k <= b.vaHi) {
+        } else if (!linesOnly && k >= b.vaLo && k <= b.vaHi) {
           if (entry.heat || entry.vpDev) strength = b.bins[k] / b.max * MANUAL_HEAT_OPACITY;
           else if (x <= x0 + b.bins[k] / b.max * MANUAL_VP_HIT_WIDTH * (x1 - x0) + P) strength = MANUAL_VP_FILL_OPACITY;
         }
@@ -2777,8 +2881,14 @@ export class DynamicVWAPEngine {
     } else if (entry._vpHit?.both) {
       entry.lvnHidden = !entry.lvnHidden;
       this._renderManualEntry(entry.anchorIdx, entry);
-    } else {
+    } else if (entry.heat) {
       entry.vaShown = !entry.vaShown;
+      this._renderManualEntry(entry.anchorIdx, entry);
+    } else {
+      // '<' normal: profile → + value area → value area and POC lines only
+      // (histogram dropped) → profile.
+      entry.vaView = ((entry.vaView ?? 0) + 1) % 3;
+      entry.vaShown = entry.vaView > 0;
       this._renderManualEntry(entry.anchorIdx, entry);
     }
     return true;
@@ -3095,7 +3205,8 @@ export class DynamicVWAPEngine {
     fan.styles = fan.anchors.map((_, i) => {
       const sg = fan.sig[i], kind = fan.kinds[i];
       const visible = true;
-      if (redTeal && (i === fan.maxI || i === fan.minI)) {
+      // 'flat' clicked to grey only (fan.greyOnly): no min / max colors either.
+      if (redTeal && !(fan.colorMode === 'flat' && fan.greyOnly) && (i === fan.maxI || i === fan.minI)) {
         const color = i === fan.maxI ? C_FAN_MAX : C_FAN_MIN;
         return { visible, color, width: FAN_MINMAX_WIDTH, order: 2, key: color + '|w' + FAN_MINMAX_WIDTH };
       }
@@ -3188,6 +3299,13 @@ export class DynamicVWAPEngine {
    * its support / resistance view. True if one was hit. */
   toggleFanSrAt(x, y) {
     for (const fan of [...this._manualFans].reverse()) {
+      // An Alt+. fan in 'flat': a click drops its special lines (the min / max
+      // aVWAPs' colors, the average aVWAP), leaving only the grey lines — and back.
+      if (fan.kind === 'sig' && fan.colorMode === 'flat' && fan.primitive.hitTest(x, y)) {
+        fan.greyOnly = !fan.greyOnly;
+        this._applyFanColors(fan);
+        return true;
+      }
       if (fan.kind !== 'rank' || !fan.primitive.hitTest(x, y)) continue;
       fan.srView = !fan.srView;
       this._rankFan(fan);
@@ -3966,6 +4084,22 @@ export class DynamicVWAPEngine {
    * a heatmap (Ctrl+, or a developing row). Returns the normal / 'both'
    * profile's { poc, vah, val } (for clicks), else null. */
   _styleVpPayload(entry, payload, asHeat) {
+    // A pair's half (see _showPair): every mode in its side's red / teal —
+    // the normal / LVN histogram through VolumeProfileSeries' own bear / bull
+    // colors, the others' bars and POC lines recolored; where a mode tells
+    // two kinds of level apart by color ('both', liquidity vs volume), the
+    // lesser kind is drawn fainter (PAIR_DIM) instead.
+    if (entry.pairSide) {
+      const c = entry.pairRgb;
+      Object.assign(payload, { directionalColor: true, dir: entry.pairSide === 'hi' ? 'bear' : 'bull', pocRgb: c,
+        dualRgb: [c, c], dualLvnAlpha: PAIR_DIM });
+      if (payload.wickRgb) payload.wickRgb = c;
+      if (payload.diffBins) {
+        payload.diffPosRgb = c;
+        if (payload.diffNegRgb) payload.diffNegRgb = c;
+        if (payload.diffColors) payload.diffColors = payload.diffColors.map(x => (x ? c : null));
+      }
+    }
     if (entry.vpMode === VP_MODE_BOTH) {
       payload.dualHistogram = true;
     } else if (entry.vpMode === VP_MODE_CONNECT) {
@@ -3990,6 +4124,8 @@ export class DynamicVWAPEngine {
         payload.vah = pv.vah; payload.val = pv.val;
         // Heatmap: as the σ-space profile's value-area view.
         if (asHeat) Object.assign(payload, { vaHide: true, pocBand: pv.poc, pocBandRgb: SIGPROF_POC_RGB, pocBandAlpha: SIGPROF_POC_ALPHA });
+        // '<' third click: the value area and POC lines alone, no histogram.
+        else if (entry.vaView === 2) payload.showHistogram = false;
       }
     } else if (entry.vpMode === VP_MODE_BOTH && asHeat) {
       // Ctrl+, 'both': clicked, only the orange levels (see SIGPROF_POC_ALPHA's note).
@@ -4100,6 +4236,7 @@ export class DynamicVWAPEngine {
   }
 
   _renderManualEntry(anchorIdx, entry) {
+    if (entry.pair) { this._renderPair(entry); return; }
     const n = this._lastN;
     const toIdx = entry.fixedEnd != null ? Math.min(entry.fixedEnd, n) : n;
     if (entry.avgOnly) {

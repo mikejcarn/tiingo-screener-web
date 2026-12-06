@@ -27,8 +27,7 @@
  * had before (pocRuns), orange, each from the anchor to the last bar it was
  * the POC. Clicking it carries each old level (once) on to `top`, dashed
  * orange, stronger the longer its line (anchor → where it stopped), then
- * the more bars in all it was the POC for, with an orange
- * dot where its POC stretch ended.
+ * the more bars in all it was the POC for.
  *
  * Picks view (the fourth Shift+N step, chart.js 'dpicks'): an average POC line
  * from each key candle in [anchor, top] — the mean, at every bar, of the lines
@@ -68,7 +67,6 @@ const POC_CUR_WIDTH       = 2.5;             // the current POC line in the hist
 const POC_EXT_ALPHA       = [0.12, 0.85];    // their opacity, shortest … longest-lived level
 const POC_EXT_WIDTH       = [1, 2.5];        // their width, likewise
 const POC_EXT_LEN_W       = 0.65;            // strength share from line length (the rest: bars as POC)
-const POC_EXT_DOT         = 2.5;             // px radius of the dot where a level stopped being the POC
 const POC_HIT_PAD         = 4;      // px around the fan's lines that count as on it
 
 export class PocFan {
@@ -325,8 +323,7 @@ export class PocFanPrimitive {
         }
         // Old POC lines: solid orange while they were the POC, then (clicked
         // on) dashed orange to now — stronger the longer its line, then the
-        // more bars it was the POC (see strength) — with an orange dot where
-        // it stopped. Extensions first, so the orange draws over them.
+        // more bars it was the POC (see strength) Extensions first, so the orange draws over them.
         this._anchorExt = [];          // [z, strength] per extension, for checks
         if (P.more) {
           ctx.setLineDash([5, 4]);
@@ -343,15 +340,7 @@ export class PocFanPrimitive {
         ctx.strokeStyle = `rgba(${VP_RGB_DEFAULT},${POC_HIST_ALPHA})`;
         ctx.lineWidth = 1;
         for (const r of old) {
-          const pts = path(ctx, r.z, r.end);
-          const last = pts.at(-1);
-          if (P.more && last && last[0] === r.end) {
-            const x = xs[last[0] - from], y = toY(last[1]);
-            if (x != null && y != null) {
-              ctx.fillStyle = `rgba(${VP_RGB_DEFAULT},0.9)`;
-              ctx.beginPath(); ctx.arc(x, y, POC_EXT_DOT, 0, 2 * Math.PI); ctx.fill();
-            }
-          }
+          path(ctx, r.z, r.end);
         }
         // The current POC: yellow in the anchor view; in the history view
         // orange like the old ones, but solid and thicker.

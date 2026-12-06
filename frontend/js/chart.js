@@ -267,6 +267,9 @@ const sigmaEdgeOf = z => {
 // The other modes above are out of the cycle for now (their code is kept):
 // add them back to DIST_MODES to restore them.
 const C_UP_DOWN_PICK    = { max: 'rgba(239,83,80,1)', min: 'rgba(38,166,154,1)' };
+const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Shift+H high / low pair: red top, teal bottom
+const DENS_REANCHOR_BARS = 2;
+const DENS_SWING_ATR    = 4;     // Alt+H: a swing needs a reversal of 4 × ATR(14) to count (ZigZag; a 10-bar pivot window was too small)   // Shift+H this close to a profile's candle steps it instead of adding one
 const DIST_MODES        = ['standard', 'danchor', 'dhist'];   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
 const DIST_MEASURE_LABEL = { vol: 'crossed vol', volfrac: 'vol share', wick: 'wick−body', wickfrac: 'wick share', liq: 'crossed liq', liqfrac: 'liq share' };
 const DIST_MEASURE_RGB  = { vol: RGB_VOLUME.split(',').map(Number), volfrac: RGB_VOLUME.split(',').map(Number), wick: [196, 192, 184], wickfrac: [160, 160, 160], liq: [90, 170, 255], liqfrac: [90, 170, 255] };
@@ -588,7 +591,7 @@ export class ChartManager {
     this._candles.attachPrimitive(this._candleSlicePrim);
     this._pocFanPrim = new PocFanPrimitive(this);   // Shift+N POC fan, draws _pocFan
     this._candles.attachPrimitive(this._pocFanPrim);
-    this._fanDensPrim = new FanDensityPrimitive(this);   // Shift+H aVWAP density profile, draws _fanDens
+    this._fanDensPrim = new FanDensityPrimitive(this);   // Shift+H aVWAP density profiles, draws _fanDensList
     this._candles.attachPrimitive(this._fanDensPrim);
 
 
@@ -840,8 +843,38 @@ export class ChartManager {
     this._candleSlicePrim?.update();
     this._pocFanPrim?.update();
     // Shift+H density profile: from its anchor to this bar, once the anchor is revealed.
-    const da = this._densAnchor;
-    this._fanDens = da != null && da <= n ? { a: da, top: n, equal: !!this._densEqual, view: this._densView ?? 'bars' } : null;
+    // Shift+H density profiles: each from its anchor to this bar, once its anchor is revealed.
+    // A high / low pair draws two in its place: from the highest high (red)
+    // and the lowest low (teal) between its candle and this bar.
+    this._fanDensList = [];
+    for (const d of this._densities ?? []) {
+      if (d.auto) {
+        // Alt+H auto pair: re-anchored every bar at the latest confirmed
+        // swing high (red) and swing low (teal) — see _zigzagSwings.
+        const { hi, lo } = this._zigzagSwings(n);
+        d.anchors = { hi, lo };        // for checks
+        if (hi != null) this._fanDensList.push({ id: `${d.id}:hi`, parent: d.id, a: hi, top: n, equal: false, view: d.view, rgb: DENS_PAIR_RGB.hi });
+        if (lo != null) this._fanDensList.push({ id: `${d.id}:lo`, parent: d.id, a: lo, top: n, equal: false, view: d.view, rgb: DENS_PAIR_RGB.lo });
+        continue;
+      }
+      if (d.a > n) continue;
+      if (!d.pair) { this._fanDensList.push({ ...d, top: n }); continue; }
+      let hi = d.a, lo = d.a;
+      for (let i = d.a + 1; i <= n; i++) {
+        if (this._engine._highs[i] > this._engine._highs[hi]) hi = i;
+        if (this._engine._lows[i] < this._engine._lows[lo]) lo = i;
+      }
+      if (d.legs) {
+        // Legs: earlier extreme → later extreme (ending there), later extreme → now.
+        const e1 = Math.min(hi, lo), e2 = Math.max(hi, lo), col = i => (i === hi ? DENS_PAIR_RGB.hi : DENS_PAIR_RGB.lo);
+        if (e2 > e1) this._fanDensList.push({ id: `${d.id}:l1`, parent: d.id, a: e1, top: e2, equal: false, view: d.view, rgb: col(e1), legs: true });
+        this._fanDensList.push({ id: `${d.id}:l2`, parent: d.id, a: e2, top: n, equal: false, view: d.view, rgb: col(e2), legs: true });
+        continue;
+      }
+      const comparable = !!d.comparable;
+      this._fanDensList.push({ id: `${d.id}:hi`, parent: d.id, a: hi, top: n, equal: false, view: d.view, rgb: DENS_PAIR_RGB.hi, comparable },
+                             { id: `${d.id}:lo`, parent: d.id, a: lo, top: n, equal: false, view: d.view, rgb: DENS_PAIR_RGB.lo, comparable });
+    }
     this._fanDensPrim?.update();
     for (const [col, series] of Object.entries(this._paneSeries)) {
       series.setData(this._paneData[col].slice(0, n + 1));
@@ -1226,6 +1259,16 @@ export class ChartManager {
     return r;
   }
 
+  /** Alt+, over a candle: the next profile kind's high / low pair there (see avwap_replay.js cyclePairAt). */
+  cyclePairAtX(x) {
+    if (!this._engine) return null;
+    const barIdx = this.barIndexAtX(x);
+    if (barIdx == null) return null;
+    const r = this._engine.cyclePairAt(barIdx, this._curN);
+    this._refreshCandleTint();
+    return r;
+  }
+
   /** Click at chart-local (x, y) on a σ-space volume profile ('.' / Shift+.)
    * or a '<' profile in normal mode: toggle the picked one's value-area view
    * (see avwap_replay.js PROFILE_CLICK_LINE_PX). True if one was hit. */
@@ -1246,27 +1289,82 @@ export class ChartManager {
     return true;
   }
 
-  /** Shift+H over a candle: the aVWAP density profile from it (avwap_density.js).
-   * Again over the same candle steps volume-weighted → equal weight → off;
-   * over another candle moves it there, volume-weighted. */
+  /** Shift+H over a candle: an aVWAP density profile from it (avwap_density.js),
+   * alongside any others. Over a profile's own candle (within
+   * DENS_REANCHOR_BARS) that one steps volume-weighted → equal weight →
+   * high / low pair (two profiles, see avwap_density.js) → the same pair on
+   * one comparable scale → the move's two legs on a true volume scale →
+   * the single profile split by its aVWAPs' direction → off. */
   toggleDensityAtX(x) {
     const i = this.barIndexAtX(x);
     if (i == null) return;
-    // Placing or moving it is an undo step (Shift+X / Ctrl+Z put back the one before).
-    if (this._densAnchor !== i) {
-      this._engine?.pushUndoStep({ density: { anchor: this._densAnchor ?? null, equal: !!this._densEqual } });
-      this._densAnchor = i; this._densEqual = false;
-    }
-    else if (!this._densEqual) this._densEqual = true;
-    else { this._densAnchor = null; this._densEqual = false; }
+    const list = this._densities ??= [];
+    const d = [...list].reverse().find(p => Math.abs(p.a - i) <= DENS_REANCHOR_BARS);
+    if (!d) {
+      // A new profile is an undo step (Shift+X / Ctrl+Z remove it).
+      const id = this._densSeq = (this._densSeq ?? 0) + 1;
+      list.push({ id, a: i, equal: false, view: 'bars' });
+      this._engine?.pushUndoStep({ density: { id } });
+    } else if (d.dir) this._densities = list.filter(p => p !== d);          // last step → removed
+    else if (d.legs) { d.dir = true; d.pair = d.comparable = d.legs = false; }
+    else if (d.comparable) d.legs = true;
+    else if (d.pair) d.comparable = true;
+    else if (d.equal) { d.equal = false; d.pair = true; }
+    else d.equal = true;
     if (this._curN >= 0) this.reveal(this._curN);
   }
 
-  /** Click at chart-local (x, y) on the Shift+H profile: bars → heatmap →
-   * moving heatmap → bars. True if it was hit. */
+  /** Alt+H: the auto high / low pair on or off — a Shift+H high / low pair
+   * that needs no anchor and follows replay, re-anchoring each bar at the
+   * latest confirmed swing high and swing low (_zigzagSwings). Clicks step its
+   * views like any profile. */
+  toggleAutoDensityPair() {
+    const list = this._densities ??= [];
+    const d = list.find(p => p.auto);
+    if (d) this._densities = list.filter(p => p !== d);
+    else {
+      const id = this._densSeq = (this._densSeq ?? 0) + 1;
+      list.push({ id, auto: true, view: 'bars' });
+      this._engine?.pushUndoStep({ density: { id } });
+    }
+    if (this._curN >= 0) this.reveal(this._curN);
+    return !d;
+  }
+
+  /** The latest swing high and swing low confirmed by bar n — ZigZag: a
+   * high counts as a swing once price has fallen DENS_SWING_ATR × ATR(14)
+   * below it (a low once it has risen that far above it), the highest high
+   * (lowest low) of the leg being the swing. Only substantial moves make
+   * swings, each confirmed as soon as the reversal happens; nothing after n
+   * is used. { hi, lo } bar indices, null where none yet. */
+  _zigzagSwings(n) {
+    const e = this._engine, H = e._highs, L = e._lows, atr = e._getAtr(14);
+    let dir = 0, hiIdx = -1, loIdx = -1, lastHi = null, lastLo = null;
+    for (let i = 0; i <= n; i++) {
+      const T = DENS_SWING_ATR * atr[i];
+      if (hiIdx < 0) { hiIdx = loIdx = i; continue; }
+      if (Number.isNaN(T)) { if (H[i] > H[hiIdx]) hiIdx = i; if (L[i] < L[loIdx]) loIdx = i; continue; }
+      if (dir >= 0 && H[i] > H[hiIdx]) hiIdx = i;
+      if (dir <= 0 && L[i] < L[loIdx]) loIdx = i;
+      if (dir >= 0 && H[hiIdx] - L[i] >= T && i > hiIdx) {        // the high is confirmed: now falling
+        if (dir === 0 && loIdx < hiIdx) lastLo = loIdx;
+        lastHi = hiIdx; dir = -1; loIdx = i;
+      } else if (dir <= 0 && H[i] - L[loIdx] >= T && i > loIdx) { // the low is confirmed: now rising
+        if (dir === 0 && hiIdx < loIdx) lastHi = hiIdx;
+        lastLo = loIdx; dir = 1; hiIdx = i;
+      }
+    }
+    return { hi: lastHi, lo: lastLo };
+  }
+
+  /** Click at chart-local (x, y) on a Shift+H profile: that one's bars →
+   * heatmap → moving heatmap → bars. True if one was hit. */
   toggleDensityWeightAt(x, y) {
-    if (!this._fanDens || !this._fanDensPrim?.hitTest(x, y)) return false;
-    this._densView = { bars: 'heat', heat: 'moving', moving: 'bars' }[this._densView ?? 'bars'];
+    const hit = this._fanDensPrim?.hitTest(x, y);
+    const id = (this._fanDensList ?? []).find(D => D.id === hit)?.parent ?? hit;   // a pair's half → its profile
+    const d = id != null ? (this._densities ?? []).find(p => p.id === id) : null;
+    if (!d) return false;
+    d.view = { bars: 'heat', heat: 'moving', moving: 'bars' }[d.view];
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
   }
@@ -1293,9 +1391,8 @@ export class ChartManager {
       this._setCandleState(r.candle.mode, r.candle.refIdx, r.candle.endIdx, !!r.candle.sliced);
       return null;
     }
-    if (r?.density) {                        // a Shift+H placement — restore the profile before it
-      this._densAnchor = r.density.anchor;
-      this._densEqual = r.density.equal;
+    if (r?.density) {                        // a Shift+H profile — remove it
+      this._densities = (this._densities ?? []).filter(p => p.id !== r.density.id);
       if (this._curN >= 0) this.reveal(this._curN);
       return null;
     }
