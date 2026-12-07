@@ -1,5 +1,5 @@
 /**
- * avwap_density.js — aVWAP density profile (Shift+H, chart.js toggleDensityAtX).
+ * avwap_density.js — aVWAP density profile (Alt+H, chart.js toggleDensityAtX).
  *
  * Take an aVWAP anchored at every candle from the anchor to `top`, and look at
  * where each one is priced at `top`. Each aVWAP is the average cost of everyone
@@ -13,9 +13,10 @@
  * longest at the densest price, with that peak marked by a line across the
  * span. It's a snapshot as of `top`, so replay never peeks ahead.
  *
- * Several can be shown at once, each from its own candle. Shift+H over a new
+ * Several can be shown at once, each from its own candle. Alt+H over a new
  * candle adds one; over a profile's own candle steps that one:
- * volume-weighted → equal weight → high / low pair → off.
+ * equal weight → volume-weighted → direction → pair direction → high / low
+ * pair → comparable pair → legs → off.
  *
  * The high / low pair: two profiles in place of the one, anchored at the
  * highest-high candle (red, the top one) and the lowest-low candle (teal, the
@@ -44,7 +45,9 @@
  * overlap: the second leg is trading back through the first one's costs;
  * similar volume and little overlap: it has built new value away from them.
  *
- * Direction (the press after): the single volume-weighted profile again,
+ * Direction (the third press, after equal weight and volume-weighted): the
+ * plain (equal-weight) profile — every aVWAP counting once, so its levels
+ * stay as clear as the first press's —
  * split by where its aVWAPs are heading — each one rising, falling or flat
  * by its slope over the last DENS_DIR_BARS bars (in ATR per bar, flat under
  * DENS_DIR_FLAT). Bars stack the falling part (red) and the rising part
@@ -52,9 +55,39 @@
  * through grey (mixed: aVWAPs going both ways, crossing — disorder) to red
  * (all falling). Color is direction and steepness together (rampRgb):
  * rising grey → teal → neon green, falling grey → red → magenta, by the
- * weighted mean |slope|. Bars: each part on its own ramp; heatmaps: each
- * level by its net slope, so where rising and falling aVWAPs cancel out
- * (disorder) it's grey, as flat ones are.
+ * weighted mean |slope|. Bars: a butterfly — rising to the right of a centre
+ * line, falling to the left, so direction is position, length is amount and
+ * color only steepness; bars both ways at one price are aVWAPs crossing.
+ * The butterfly's first view is static — centred on the anchor candle, a
+ * fixed size — and a click floats it (sized with the span, as the other
+ * profiles) before the heatmaps.
+ * Heatmaps: each level by its net slope at a steady strength (dirHeatAlpha),
+ * so where rising and falling aVWAPs cancel out it's grey, as flat ones are.
+ *
+ * Pair direction (the press after): the same, for the high / low pair's two
+ * fans — a butterfly from the highest-high candle and one from the lowest-low
+ * candle, each on its plain distribution, told apart by position and by
+ * their centre and peak lines in the half's red / teal (the bars keep the
+ * direction ramps). The pinch with orientation: is the high's group still
+ * falling into the low's rising one, and where do their densities meet.
+ *
+ * Shift+H, the pinch (chart.js _fanPinches), from the candle under the mouse:
+ * the same two butterflies at the highest high and lowest low since it
+ * (static, plain distributions, their density POCs from each extreme to now),
+ * plus the normal volume
+ * profile over both legs — where the volume actually traded — drawn from
+ * the current candle rightward, into the empty space past it, with its POC
+ * line (_drawPinchVp). A click
+ * shows only the three levels: the two density POCs and the volume profile
+ * with its POC ('lines') — the distributions there as three thin vertical
+ * strips right of the current candle (_drawPinchStrips) instead of wide
+ * histograms, so fewer candles are covered; a further click ('anchors')
+ * puts each group's strip on its own extreme candle instead
+ * (_drawAnchorStrips) and the volume profile back as bars. A second Shift+H press draws the volume profile
+ * purple / orange instead (F.dual, the '<' profile's 'both': each level's
+ * volume against half the POC's, orange above, indigo below, faint). The density POCs take the color of the direction
+ * that dominates at their price (pinchPocStyle) — the more recent
+ * extreme's dashed, the older one's solid.
  * Volume-weighted counts each aVWAP by the volume traded since its anchor (an
  * aVWAP from months ago stands for far more shares than one from yesterday,
  * and the newest ones, which sit right on the last price, would otherwise
@@ -103,7 +136,26 @@ const DENS_DIR_RAMP   = {          // direction view: grey → color → electri
   up:   ['150,150,150', '38,166,154', '57,255,20'],    // teal → neon green
   down: ['150,150,150', '239,83,80', '255,0,255'],     // red → magenta
 };
+const DENS_BFLY_HALF  = 90;     // direction butterfly, static view: px a side
+const DENS_DIR_BAR_ALPHA = 0.75;  // direction butterfly bars
+const DENS_DIR_AXIS   = 'rgba(200,200,200,0.35)';   // its centre line
+const DENS_DIR_HEAT_FULL = 0.2;   // direction moving heatmap: full strength at this share of the densest level
+const DENS_DIR_STATIC_ALPHA = 0.3;  // direction heatmap (static): softer, so the span isn't one solid slab…
+const DENS_DIR_STATIC_FULL  = 0.5;  // …and full only from half the densest level up
 const DENS_DIR_STEEP  = 0.08;   // steepness: mean |slope| (ATR per bar) at which a level is fully bright (volume-weighted slopes run ~0.01–0.1; 0.25 left everything dark)
+const DENS_PINCH_VP_BINS  = 80;              // Shift+H pinch: the volume profile's price levels…
+const DENS_PINCH_VP_WIDTH = 0.25;            // …its longest bar, as a share of the span (at most DENS_PINCH_VP_MAX_PX)…
+const DENS_PINCH_VP_MAX_PX = 160;
+const DENS_PINCH_VP_MIN_PX = 24;
+const DENS_PINCH_VP_GAP   = 6;               // …starting this far right of the current candle…
+const DENS_PINCH_VP_RGB   = '255,127,0';     // …in volume orange (as the '<' profile)…
+const DENS_PINCH_VP_ALPHA = 0.32;
+const DENS_PINCH_LVN_RGB  = '116,72,255';    // …indigo for the purple / orange view's thin side (as the '<' profile)…
+const DENS_PINCH_DUAL_ALPHA = 0.3;           // …fainter than the '<' profile's, so it doesn't dominate the pinch (0.55 was too loud)
+const DENS_PINCH_POC_W    = 2;               // …and the three POC lines' width in the levels view
+const DENS_STRIP_W    = 8;      // pinch levels view: each distribution as a vertical strip this wide…
+const DENS_STRIP_GAP  = 3;      // …this far apart…
+const DENS_STRIP_ALPHA = [0.12, 0.9];   // …shaded sparse … dense
 const DENS_HIT_PAD   = 4;      // px around a bar or the peak line that count as on it
 const DENS_ATR       = 14;
 
@@ -178,6 +230,32 @@ function netRgb(slUp, slDn, dens) {
   return rampRgb(net >= 0, steepK(Math.abs(net)));
 }
 
+/** Direction heatmaps: a steady strength — full by DENS_DIR_HEAT_FULL of the
+ * densest level, so color (direction, steepness) isn't diluted by density;
+ * only the sparsest levels fade. */
+function dirHeatAlpha(t, full, at = DENS_DIR_HEAT_FULL) { return full * Math.min(1, t / at); }
+
+/** A pinch half's density POC line style: the color at its price by the
+ * same rule as the strips and heatmaps (netRgb, the net slope there) — grey
+ * where rising and falling balance out or the aVWAPs are flat, then teal →
+ * neon green as rising takes over, red → magenta as falling does (a floor at
+ * plain teal / red was tried: it showed teal on balanced, grey levels) —
+ * and, since both can share a color, the more recent extreme's (the
+ * shorter line) dashed, the older one's solid (their butterflies' centre
+ * lines keep red / teal). */
+function pinchPocStyle(ctx, D, P, width) {
+  let rgb = D.rgb;
+  if (P.densUp) {
+    const k = Math.max(0, Math.min(P.dens.length - 1, Math.floor((P.peak - P.lo) / P.step)));
+    const d = P.dens[k], u = d > 0 ? P.densUp[k] / d : 0.5;
+    rgb = netRgb(P.slUp[k], P.slDn[k], d);
+    D._pocDir = { rising: P.slUp[k] >= P.slDn[k], u, rgb };   // for checks
+  }
+  ctx.strokeStyle = `rgba(${rgb},0.95)`;
+  ctx.lineWidth = width;
+  ctx.setLineDash(D.pinchRecent ? [7, 4] : []);
+}
+
 /** Steepness 0..1 from a mean |slope| in ATR per bar (√, full at
  * DENS_DIR_STEEP). */
 function steepK(sl) { return Math.sqrt(Math.min(1, sl / DENS_DIR_STEEP)); }
@@ -189,7 +267,7 @@ function densColors(D) {
   return { rgb: D.rgb, peak: `rgba(${D.rgb},0.9)`, level: `rgba(${D.rgb},0.6)`, movePeak: `rgba(${D.rgb},0.6)`, avwap: `rgba(${D.rgb},0.4)` };
 }
 
-/** One Shift+H profile's drawing and its caches (FanDensityPrimitive keeps
+/** One Alt+H profile's drawing and its caches (FanDensityPrimitive keeps
  * one per profile). */
 class DensityView {
   constructor(prim) { this._prim = prim; }
@@ -210,7 +288,8 @@ class DensityView {
     }
     // Heatmap: anywhere across the span on a level that's visibly lit.
     if (g.heat) return x >= g.x0 && x <= g.x1 && g.rows.some(r => r.t >= DENS_HEAT_HIT && y >= r.y0 - 1 && y <= r.y1 + 1);
-    return g.rows.some(r => y >= r.y0 - 1 && y <= r.y1 + 1 && x >= g.x0 - DENS_HIT_PAD && x <= g.x0 + r.len + DENS_HIT_PAD);
+    const hx0 = g.hx0 ?? g.x0;
+    return g.rows.some(r => y >= r.y0 - 1 && y <= r.y1 + 1 && x >= hx0 - DENS_HIT_PAD && x <= hx0 + r.len + DENS_HIT_PAD);
   }
 
   /** The profile as of D.top (cached). */
@@ -237,6 +316,20 @@ class DensityView {
     // A comparable pair (D.common): both halves on one scale — each level as
     // a share of its own half's total, against the larger of the two halves'
     // biggest shares, and the same longest-bar length.
+    if (D.view === 'lines') {
+      // Pinch levels view: only the density POC, from its own extreme candle
+      // (D.pinchFrom) to now.
+      const py = this._series.priceToCoordinate(P.peak);
+      const lx = Math.max(0, (D.pinchFrom != null ? ts.logicalToCoordinate(D.pinchFrom) : null) ?? xa);
+      this._geo = py == null ? null : { x0: lx, x1: xt, rows: [], peakY: py, peak: P.peak, lines: true };
+      if (py != null) target.useMediaCoordinateSpace(({ context: ctx }) => {
+        ctx.save();
+        pinchPocStyle(ctx, D, P, DENS_PINCH_POC_W);
+        ctx.beginPath(); ctx.moveTo(lx, py); ctx.lineTo(xt, py); ctx.stroke();
+        ctx.restore();
+      });
+      return;
+    }
     const x0 = Math.max(0, xa), x1 = xt, maxLen = D.common ? D.common.len : Math.max(20, (x1 - xa) * DENS_WIDTH);
     // Legs (D.common.abs): true volume — each profile's mass made its leg's
     // volume (its aVWAP weights count each bar's volume many times over),
@@ -251,28 +344,51 @@ class DensityView {
       const ya = this._series.priceToCoordinate(P.lo + b * P.step), yb = this._series.priceToCoordinate(P.lo + (b + 1) * P.step);
       if (ya == null || yb == null) continue;
       const du = P.densUp ? P.densUp[b] : 0, dd = P.densUp ? P.dens[b] - du : 0;
-      rows.push({ y0: Math.min(ya, yb), y1: Math.max(ya, yb), len: t * maxLen, t, u: P.densUp ? du / P.dens[b] : null,
+      rows.push({ y0: Math.min(ya, yb), y1: Math.max(ya, yb), len: t * maxLen, t, u: P.densUp ? du / P.dens[b] : null, up: du, dn: dd,
         kUp: P.densUp ? steepK(du > 0 ? P.slUp[b] / du : 0) : 0, kDn: P.densUp ? steepK(dd > 0 ? P.slDn[b] / dd : 0) : 0,
         net: P.densUp ? netRgb(P.slUp[b], P.slDn[b], P.dens[b]) : null });
     }
+    // Direction butterfly: centre line half the bar room in; one scale for
+    // both sides, the biggest side anywhere filling it. Its rows' len is
+    // set to their right edge, for hitTest.
+    // 'bars' (the first view): static — the centre line on the anchor
+    // candle itself and a fixed size (DENS_BFLY_HALF px a side), so nothing
+    // drifts sideways as replay moves on. 'float' (a click): half the bar
+    // room in from the anchor, sized with the span, as the other profiles.
+    const statik = D.view === 'bars';
+    const bfly = statik ? { half: DENS_BFLY_HALF, cx: xa, scale: 0 } : { half: maxLen / 2, cx: x0 + maxLen / 2, scale: 0 };
+    let hx0 = x0;
+    if (P.densUp) {
+      let m = 0;
+      for (const r of rows) m = Math.max(m, r.up, r.dn);
+      bfly.scale = m > 0 ? bfly.half / m : 0;
+      hx0 = bfly.cx - bfly.half;
+      for (const r of rows) r.len = bfly.cx - hx0 + r.up * bfly.scale;   // right edge from hx0, for hitTest
+    }
     const peakY = this._series.priceToCoordinate(P.peak);
-    this._geo = { x0, x1, rows, peakY: peakY ?? -1e9, peak: P.peak, equal: D.equal, heat: D.view === 'heat' };
+    this._geo = { x0, x1, hx0, rows, peakY: peakY ?? -1e9, peak: P.peak, equal: D.equal, heat: D.view === 'heat' };
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
       for (const r of rows) {
         if (r.u != null && D.view !== 'heat') {
-          // Direction, bars: falling (red) then rising (teal), stacked.
-          // Each part along its ramp by its own aVWAPs' steepness (rampRgb).
-          const h = Math.max(1, r.y1 - r.y0 - 0.5), a = (DENS_ALPHA[0] + (DENS_ALPHA[1] - DENS_ALPHA[0]) * r.t).toFixed(3);
-          const lu = r.len * r.u;
-          ctx.fillStyle = `rgba(${rampRgb(false, r.kDn)},${a})`; ctx.fillRect(x0, r.y0, r.len - lu, h);
-          ctx.fillStyle = `rgba(${rampRgb(true, r.kUp)},${a})`; ctx.fillRect(x0 + r.len - lu, r.y0, lu, h);
+          // Direction, bars: a butterfly — rising aVWAPs to the right of the
+          // centre line, falling ones to the left, each side as long as its
+          // share of the level (against the biggest side anywhere), its color
+          // its own steepness along its ramp (rampRgb). Bars both ways at one
+          // price: aVWAPs going opposite ways there, crossing.
+          const h = Math.max(1, r.y1 - r.y0 - 0.5), cx = bfly.cx;
+          ctx.fillStyle = `rgba(${rampRgb(false, r.kDn)},${DENS_DIR_BAR_ALPHA})`;
+          ctx.fillRect(cx - r.dn * bfly.scale, r.y0, r.dn * bfly.scale, h);
+          ctx.fillStyle = `rgba(${rampRgb(true, r.kUp)},${DENS_DIR_BAR_ALPHA})`;
+          ctx.fillRect(cx, r.y0, r.up * bfly.scale, h);
           continue;
         }
         if (D.view === 'heat') {
           // Heatmap: each level a band across the whole span, brighter the
-          // denser, faint enough for the candles to read through.
-          ctx.fillStyle = `rgba(${r.net ?? C.rgb},${(DENS_HEAT_ALPHA * r.t).toFixed(3)})`;
+          // denser, faint enough for the candles to read through — or, in the
+          // direction view, its net-slope color at a steady strength
+          // (dirHeatAlpha), only very sparse levels faded out.
+          ctx.fillStyle = `rgba(${r.net ?? C.rgb},${(r.net ? dirHeatAlpha(r.t, DENS_DIR_STATIC_ALPHA, DENS_DIR_STATIC_FULL) : DENS_HEAT_ALPHA * r.t).toFixed(3)})`;
           // Whole-pixel edges, so neighboring levels meet without seams.
           const ya = Math.round(r.y0), yb = Math.round(r.y1);
           if (yb > ya) ctx.fillRect(x0, ya, x1 - x0, yb - ya);
@@ -281,6 +397,12 @@ class DensityView {
           // A hair of gap between levels, so the bars read as a histogram.
           ctx.fillRect(x0, r.y0, r.len, Math.max(1, r.y1 - r.y0 - 0.5));
         }
+      }
+      if (P.densUp && rows.length) {
+        // The butterfly's centre line.
+        const yTop = Math.min(...rows.map(r => r.y0)), yBot = Math.max(...rows.map(r => r.y1));
+        ctx.fillStyle = D.rgb ? `rgba(${D.rgb},0.7)` : DENS_DIR_AXIS;   // a pair direction half: its own color
+        ctx.fillRect(Math.round(bfly.cx), yTop, 1, yBot - yTop);
       }
       // The anchor's aVWAP as of `top`: a dotted beige level across the span.
       const pv0 = D.a > 0 ? this._engine._cumPV[D.a - 1] : 0, v0 = D.a > 0 ? this._engine._cumVol[D.a - 1] : 0;
@@ -298,7 +420,12 @@ class DensityView {
       if (peakY != null) {
         ctx.strokeStyle = C.peak;
         ctx.lineWidth = DENS_PEAK_W;
-        ctx.beginPath(); ctx.moveTo(x0, peakY); ctx.lineTo(x1, peakY); ctx.stroke();
+        // A pinch half's density POC runs from its own extreme candle to now,
+        // in its dominant direction's color (pinchPocStyle).
+        const px0 = D.pinchFrom != null ? Math.max(0, ts.logicalToCoordinate(D.pinchFrom) ?? x0) : x0;
+        if (D.pinchFrom != null) { ctx.save(); pinchPocStyle(ctx, D, P, DENS_PINCH_POC_W); }
+        ctx.beginPath(); ctx.moveTo(px0, peakY); ctx.lineTo(x1, peakY); ctx.stroke();
+        if (D.pinchFrom != null) ctx.restore();
       }
       ctx.restore();
     });
@@ -338,7 +465,9 @@ class DensityView {
           if (v < 0.03) continue;
           const ya = Math.round(toY(P.lo + (b + 1) * P.step)), yb = Math.round(toY(P.lo + b * P.step));
           if (!(yb > ya)) continue;
-          ctx.fillStyle = `rgba(${P.densUp ? netRgb(P.slUp[b], P.slDn[b], P.dens[b]) : C.rgb},${(DENS_MOVE_ALPHA * v).toFixed(3)})`;
+          ctx.fillStyle = P.densUp
+            ? `rgba(${netRgb(P.slUp[b], P.slDn[b], P.dens[b])},${dirHeatAlpha(v, DENS_MOVE_ALPHA).toFixed(3)})`
+            : `rgba(${C.rgb},${(DENS_MOVE_ALPHA * v).toFixed(3)})`;
           ctx.fillRect(xl, ya, Math.max(1, xr - xl), yb - ya);
           if (ya < yTop) yTop = ya;
           if (yb > yBot) yBot = yb;
@@ -395,7 +524,7 @@ class DensityView {
   }
 }
 
-/** Draws the ChartManager's Shift+H profiles (_fanDensList: [{ id, a, top,
+/** Draws the ChartManager's Alt+H profiles (_fanDensList: [{ id, a, top,
  * equal, view }], oldest first) on the candles' pane. */
 export class FanDensityPrimitive {
   constructor(cm) {
@@ -410,8 +539,13 @@ export class FanDensityPrimitive {
   update() { this._request?.(); }
 
   /** The id of the profile at chart-local (x, y) as last drawn (the newest
-   * where several overlap), or null. */
+   * where several overlap), or null. The pinch's volume profile answers with
+   * its Shift+H entry's id. */
   hitTest(x, y) {
+    for (const v of [...(this._vpGeos ?? [])].reverse()) {
+      if (x >= v.xl - DENS_HIT_PAD && x <= v.xr + DENS_HIT_PAD && y >= v.yTop && y <= v.yBot) return v.id;
+      if (Math.abs(y - v.pocY) <= DENS_HIT_PAD && x >= v.x0 && x <= v.xr) return v.id;
+    }
     const list = this._cm._fanDensList ?? [];
     for (let k = list.length - 1; k >= 0; k--) if (this._byId.get(list[k].id)?.hitTest(x, y)) return list[k].id;
     return null;
@@ -486,7 +620,238 @@ export class FanDensityPrimitive {
         ctx.restore();
       });
     }
+    this._drawPinchVp(target);
     // Profiles not revealed yet (anchor past the current bar) draw nothing.
     for (const id of this._byId.keys()) if (!list.some(D => D.id === id && D.top >= D.a)) this._byId.get(id)._geo = null;
+  }
+
+  /** The Shift+H pinch's volume profile (chart.js _fanPinches, one per pinch): the normal
+   * volume-at-price histogram over both legs (from the earlier swing to now),
+   * drawn from the current candle leftward so it stays clear of the
+   * butterflies at the swings, with its POC line across the span. */
+  _drawPinchVp(target) {
+    this._vpGeos = [];
+    this._vpCache ??= new Map();
+    for (const F of this._cm._fanPinches ?? []) this._drawOnePinchVp(target, F);
+    this._vpGeo = this._vpGeos.at(-1) ?? null;   // for checks
+  }
+
+  _drawOnePinchVp(target, F) {
+    const e = this._cm._engine;
+    if (!F || !e || !this._chart || !this._series) return;
+    const key = `${F.from}|${F.top}`;
+    let c = this._vpCache.get(F.id);
+    if (!c || c.key !== key || c.engine !== e) {
+      const h = e._vpHistogram(F.from, F.top, DENS_PINCH_VP_BINS);
+      c = { key, engine: e, vp: h ? { ...h, poc: e._vpPocValueArea(h.priceMin, h.binSize, h.bins, 0.7).poc, max: Math.max(...h.bins) } : null };
+      this._vpCache.set(F.id, c);
+    }
+    const V = c.vp;
+    if (!V || !(V.max > 0)) return;
+    const ts = this._chart.timeScale(), x0 = ts.logicalToCoordinate(F.from), xr = ts.logicalToCoordinate(F.top);
+    if (x0 == null || xr == null) return;
+    // Drawn from the current candle rightward, into the empty space past it,
+    // so it stays off the candles and the butterflies (leftward overlapped them).
+    // …sized to the room there before the price axis (often only the chart's
+    // right margin when replay sits at the edge).
+    const xs = xr + DENS_PINCH_VP_GAP + ts.options().barSpacing, room = ts.width() - xs - 2;   // a candle's width of space first
+    const width = Math.max(DENS_PINCH_VP_MIN_PX, Math.min((xr - x0) * DENS_PINCH_VP_WIDTH, DENS_PINCH_VP_MAX_PX, room));
+    let yTop = Infinity, yBot = -Infinity;
+    const pocY = this._series.priceToCoordinate(V.poc);
+    if (F.lines) { this._drawPinchStrips(target, F, V, xr, xs, Math.max(0, x0), pocY, width); return; }
+    if (F.anchors) this._drawAnchorStrips(target, F);   // then the volume profile as bars, below
+    const pocBin = Math.floor((V.poc - V.priceMin) / V.binSize);
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.save();
+      for (let b = 0; b < V.bins.length; b++) {
+        if (!(V.bins[b] > 0) && !F.dual) continue;
+        const ya = this._series.priceToCoordinate(V.priceMin + (b + 1) * V.binSize), yb = this._series.priceToCoordinate(V.priceMin + b * V.binSize);
+        if (ya == null || yb == null) continue;
+        const t = V.bins[b] / V.max, h = Math.max(1, yb - ya - 0.5);
+        if (b === pocBin) {
+          // The POC's bar, solid bright orange, so the peak stands out.
+          ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},1)`;
+          ctx.fillRect(xs, ya - 0.5, width, h + 1);
+        } else if (F.dual) {
+          // Purple / orange (the '<' profile's 'both'): how far each level's
+          // volume is above half the POC's (orange) or below it (indigo).
+          const hx = Math.max(0, t - 0.5) * 2 * width, lx = Math.max(0, 0.5 - t) * 2 * width;
+          if (lx > 0) { ctx.fillStyle = `rgba(${DENS_PINCH_LVN_RGB},${DENS_PINCH_DUAL_ALPHA})`; ctx.fillRect(xs, ya, lx, h); }
+          if (hx > 0) { ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},${DENS_PINCH_DUAL_ALPHA})`; ctx.fillRect(xs, ya, hx, h); }
+        } else {
+          ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},${DENS_PINCH_VP_ALPHA})`;
+          ctx.fillRect(xs, ya, t * width, h);
+        }
+        yTop = Math.min(yTop, ya); yBot = Math.max(yBot, yb);
+      }
+      // The bars at the two density POCs' prices, in those POCs' colors.
+      this._litDensityPocBars(ctx, F, V, xs, b => {
+        const t = V.bins[b] / V.max;
+        return F.dual ? Math.max(Math.max(0, t - 0.5), Math.max(0, 0.5 - t)) * 2 * width : t * width;
+      });
+      if (pocY != null) {
+        ctx.strokeStyle = `rgba(${DENS_PINCH_VP_RGB},0.95)`;
+        ctx.lineWidth = DENS_PINCH_POC_W;
+        // Ending at the current candle, not into the profile (its POC bar is lit instead).
+        ctx.beginPath(); ctx.moveTo(Math.max(0, x0), pocY); ctx.lineTo(xr, pocY); ctx.stroke();
+      }
+      ctx.restore();
+    });
+    this._vpGeos.push({ id: F.id, x0: Math.max(0, x0), xl: xs, xr: xs + width, yTop, yBot, pocY: pocY ?? -1e9, poc: V.poc });
+  }
+
+  /** The pinch's levels view: right of the current candle, the two groups'
+   * densities as thin vertical strips (each price shaded by how many aVWAPs
+   * sit there, colored by their direction and steepness as the butterflies),
+   * ordered by time — the older extreme's group left, the more recent one's
+   * right — then the volume profile at its normal size (orange, or purple /
+   * orange after a second Shift+H). Each strip gets a bright tick at its POC;
+   * all three POC lines end at the current candle. */
+  _drawPinchStrips(target, F, V, xr, xs, x0, vpPocY, vpWidth) {
+    // Ordered by their extremes' time: the older group's strip left, the
+    // more recent one's right (next to the volume profile).
+    const halves = ['phi', 'plo'].map(k => {
+      const D = (this._cm._fanDensList ?? []).find(q => q.id === `${F.id}:${k}`);
+      const P = D ? this._byId.get(D.id)?._prof : null;
+      return D && P && P.max > 0 ? { D, P } : null;
+    }).sort((p, q) => (p?.D.a ?? -1) - (q?.D.a ?? -1));
+    const W = DENS_STRIP_W, G = DENS_STRIP_GAP;
+    const xOf = k => xs + k * (W + G);
+    const yOf = p => this._series.priceToCoordinate(p);
+    let yTop = Infinity, yBot = -Infinity;
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.save();
+      // A column of price cells; cell(b) → [rgb, alpha] or null.
+      const column = (x, lo, step, n, cell) => {
+        for (let b = 0; b < n; b++) {
+          const c = cell(b);
+          if (!c) continue;
+          const ya = yOf(lo + (b + 1) * step), yb = yOf(lo + b * step);
+          if (ya == null || yb == null) continue;
+          const a = Math.round(ya), z = Math.round(yb);
+          if (z <= a) continue;
+          ctx.fillStyle = `rgba(${c[0]},${c[1].toFixed(3)})`;
+          ctx.fillRect(x, a, W, z - a);
+          yTop = Math.min(yTop, a); yBot = Math.max(yBot, z);
+        }
+      };
+      const tick = (x, y, rgb) => {
+        if (y == null) return;
+        ctx.fillStyle = `rgba(${rgb},1)`;
+        ctx.fillRect(x - 1, Math.round(y) - 1, W + 2, 3);
+      };
+      halves.forEach((h, k) => {
+        if (!h) return;
+        const { D, P } = h, x = xOf(k);
+        column(x, P.lo, P.step, P.dens.length, b => {
+          const t = P.dens[b] / P.max;
+          if (t < 0.02) return null;
+          return [P.densUp ? netRgb(P.slUp[b], P.slDn[b], P.dens[b]) : D.rgb, DENS_STRIP_ALPHA[0] + (DENS_STRIP_ALPHA[1] - DENS_STRIP_ALPHA[0]) * t];
+        });
+        // Its POC line ends at the current candle (as the volume POC's); the
+        // strip just gets a tick at that price.
+        const py = yOf(P.peak);
+        if (py != null) tick(x, py, D._pocDir?.rgb ?? D.rgb);
+      });
+      // The volume profile as a mini histogram (a strip lost its shape):
+      // orange bars, or purple / orange after a second Shift+H, at most
+      // DENS_MINI_VP_W px, within the room before the price axis.
+      // Its normal size (as the other views'), within the room left after the strips.
+      const xv = xOf(2), mw = Math.max(12, Math.min(vpWidth, this._chart.timeScale().width() - xv - 2));
+      const pocBin = Math.floor((V.poc - V.priceMin) / V.binSize);
+      for (let b = 0; b < V.bins.length; b++) {
+        const t = V.bins[b] / V.max;
+        if (!(t > 0) && !F.dual) continue;
+        const ya = yOf(V.priceMin + (b + 1) * V.binSize), yb = yOf(V.priceMin + b * V.binSize);
+        if (ya == null || yb == null) continue;
+        const h = Math.max(1, yb - ya - 0.5);
+        if (b === pocBin) {
+          // The POC's bar, solid bright orange, so the peak stands out.
+          ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},1)`;
+          ctx.fillRect(xv, ya - 0.5, mw, h + 1);
+        } else if (F.dual) {
+          const hx = Math.max(0, t - 0.5) * 2 * mw, lx = Math.max(0, 0.5 - t) * 2 * mw;
+          if (lx > 0) { ctx.fillStyle = `rgba(${DENS_PINCH_LVN_RGB},${DENS_PINCH_DUAL_ALPHA})`; ctx.fillRect(xv, ya, lx, h); }
+          if (hx > 0) { ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},${DENS_PINCH_DUAL_ALPHA})`; ctx.fillRect(xv, ya, hx, h); }
+        } else {
+          ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},${DENS_PINCH_VP_ALPHA})`;
+          ctx.fillRect(xv, ya, t * mw, h);
+        }
+        yTop = Math.min(yTop, ya); yBot = Math.max(yBot, yb);
+      }
+      this._litDensityPocBars(ctx, F, V, xv, b => {
+        const t = V.bins[b] / V.max;
+        return F.dual ? Math.max(Math.max(0, t - 0.5), Math.max(0, 0.5 - t)) * 2 * mw : t * mw;
+      });
+      if (vpPocY != null) {
+        // Across the pinch, ending at the current candle — not into the mini
+        // histogram's space (its POC bar is lit instead).
+        ctx.strokeStyle = `rgba(${DENS_PINCH_VP_RGB},0.95)`;
+        ctx.lineWidth = DENS_PINCH_POC_W;
+        ctx.beginPath(); ctx.moveTo(x0, vpPocY); ctx.lineTo(xr, vpPocY); ctx.stroke();
+      }
+      ctx.restore();
+    });
+    this._vpGeos.push({ id: F.id, x0, xl: xs, xr: xOf(2) + vpWidth, yTop, yBot, pocY: vpPocY ?? -1e9, poc: V.poc, strips: true });
+  }
+
+  /** A pinch's two density POCs as [{ peak, rgb }] — their prices and line
+   * colors (set when the halves drew their lines, pinchPocStyle). */
+  _pinchDensityPocs(F) {
+    const out = [];
+    for (const k of ['phi', 'plo']) {
+      const D = (this._cm._fanDensList ?? []).find(q => q.id === `${F.id}:${k}`);
+      const P = D ? this._byId.get(D.id)?._prof : null;
+      if (P && P.max > 0) out.push({ peak: P.peak, rgb: D._pocDir?.rgb ?? D.rgb });
+    }
+    return out;
+  }
+
+  /** Lights a volume profile's bars at the two density POC prices in those
+   * POCs' line colors, at each bar's own length (len(b) px from x). */
+  _litDensityPocBars(ctx, F, V, x, len) {
+    for (const { peak, rgb } of this._pinchDensityPocs(F)) {
+      const b = Math.floor((peak - V.priceMin) / V.binSize);
+      if (b < 0 || b >= V.bins.length) continue;
+      const ya = this._series.priceToCoordinate(V.priceMin + (b + 1) * V.binSize), yb = this._series.priceToCoordinate(V.priceMin + b * V.binSize);
+      if (ya == null || yb == null) continue;
+      ctx.fillStyle = `rgba(${rgb},1)`;
+      ctx.fillRect(x, ya - 0.5, Math.max(3, len(b)), Math.max(1, yb - ya - 0.5) + 1);
+    }
+  }
+
+  /** The pinch's anchors view: each group's density as a thin vertical strip
+   * centred on its own extreme candle (shaded and colored as in
+   * _drawPinchStrips), with a tick at its POC; the POC lines are drawn by the
+   * halves themselves ('lines') and the volume profile stays as bars. */
+  _drawAnchorStrips(target, F) {
+    const ts = this._chart.timeScale(), W = DENS_STRIP_W;
+    const yOf = p => this._series.priceToCoordinate(p);
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.save();
+      for (const k of ['phi', 'plo']) {
+        const D = (this._cm._fanDensList ?? []).find(q => q.id === `${F.id}:${k}`);
+        const P = D ? this._byId.get(D.id)?._prof : null, xc = D ? ts.logicalToCoordinate(D.a) : null;
+        if (!P || !(P.max > 0) || xc == null) continue;
+        const x = Math.round(xc - W / 2);
+        for (let b = 0; b < P.dens.length; b++) {
+          const t = P.dens[b] / P.max;
+          if (t < 0.02) continue;
+          const ya = yOf(P.lo + (b + 1) * P.step), yb = yOf(P.lo + b * P.step);
+          if (ya == null || yb == null) continue;
+          const a = Math.round(ya), z = Math.round(yb);
+          if (z <= a) continue;
+          const rgb = P.densUp ? netRgb(P.slUp[b], P.slDn[b], P.dens[b]) : D.rgb;
+          ctx.fillStyle = `rgba(${rgb},${(DENS_STRIP_ALPHA[0] + (DENS_STRIP_ALPHA[1] - DENS_STRIP_ALPHA[0]) * t).toFixed(3)})`;
+          ctx.fillRect(x, a, W, z - a);
+        }
+        const py = yOf(P.peak);
+        if (py != null) {
+          ctx.fillStyle = `rgba(${D._pocDir?.rgb ?? D.rgb},1)`;
+          ctx.fillRect(x - 1, Math.round(py) - 1, W + 2, 3);
+        }
+      }
+      ctx.restore();
+    });
   }
 }

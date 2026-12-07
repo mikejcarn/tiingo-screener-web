@@ -717,18 +717,21 @@ function _wireKeys() {
         chart.cycleCandleMode(_lastChartX, sliced, 'dist');
       }
     }
-    // Alt+H — the auto high / low density pair (re-anchors itself in replay
-    // at the latest confirmed swing high / low). Again turns it off.
+    // Alt+H — aVWAP density profile from the candle under the mouse (several
+    // can be shown); again over its candle steps it (see chart.js
+    // toggleDensityAtX). Click one: its views.
     if (e.code === 'KeyH' && e.altKey && !ctrl && !e.shiftKey) {
       e.preventDefault();
-      chart.toggleAutoDensityPair();
+      if (_lastChartX != null) chart.toggleDensityAtX(_lastChartX);
     }
-    // Shift+H — aVWAP density profile from the candle under the mouse (several
-    // can be shown); again over its candle: equal weight, then off. Click
-    // one: heatmap → moving heatmap → bars.
+    // Shift+H — a pinch from the candle under the mouse (the high / low
+    // pair's fans as direction butterflies, their density POCs and the volume
+    // profile); again over its candle: the purple / orange volume profile; again:
+    // removed. (Swapped with Alt+H so the
+    // pinch is on the easier key.)
     if (e.key === 'H' && !ctrl && !e.altKey) {
       e.preventDefault();
-      if (_lastChartX != null) chart.toggleDensityAtX(_lastChartX);
+      if (_lastChartX != null) chart.togglePinchAtX(_lastChartX);
     }
     // Shift+V — same toggle as the Volume row in the show/hide panel.
     if (e.key === 'V' && !ctrl && !e.altKey) {

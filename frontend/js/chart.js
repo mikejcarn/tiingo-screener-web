@@ -267,9 +267,10 @@ const sigmaEdgeOf = z => {
 // The other modes above are out of the cycle for now (their code is kept):
 // add them back to DIST_MODES to restore them.
 const C_UP_DOWN_PICK    = { max: 'rgba(239,83,80,1)', min: 'rgba(38,166,154,1)' };
-const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Shift+H high / low pair: red top, teal bottom
+const C_PINCH_CANDLE = { hi: 'rgba(255,0,255,1)', lo: 'rgba(57,255,20,1)' };   // Alt+H pinch's live extremes: magenta top, neon bottom   // Shift+H pinch's live extremes: magenta top, neon bottom
+const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Alt+H high / low pair: red top, teal bottom
 const DENS_REANCHOR_BARS = 2;
-const DENS_SWING_ATR    = 4;     // Alt+H: a swing needs a reversal of 4 × ATR(14) to count (ZigZag; a 10-bar pivot window was too small)   // Shift+H this close to a profile's candle steps it instead of adding one
+const DENS_SWING_ATR    = 4;     // Shift+H: a swing needs a reversal of 4 × ATR(14) to count (ZigZag; a 10-bar pivot window was too small)   // Alt+H this close to a profile's candle steps it instead of adding one
 const DIST_MODES        = ['standard', 'danchor', 'dhist'];   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
 const DIST_MEASURE_LABEL = { vol: 'crossed vol', volfrac: 'vol share', wick: 'wick−body', wickfrac: 'wick share', liq: 'crossed liq', liqfrac: 'liq share' };
 const DIST_MEASURE_RGB  = { vol: RGB_VOLUME.split(',').map(Number), volfrac: RGB_VOLUME.split(',').map(Number), wick: [196, 192, 184], wickfrac: [160, 160, 160], liq: [90, 170, 255], liqfrac: [90, 170, 255] };
@@ -591,7 +592,7 @@ export class ChartManager {
     this._candles.attachPrimitive(this._candleSlicePrim);
     this._pocFanPrim = new PocFanPrimitive(this);   // Shift+N POC fan, draws _pocFan
     this._candles.attachPrimitive(this._pocFanPrim);
-    this._fanDensPrim = new FanDensityPrimitive(this);   // Shift+H aVWAP density profiles, draws _fanDensList
+    this._fanDensPrim = new FanDensityPrimitive(this);   // Alt+H aVWAP density profiles, draws _fanDensList
     this._candles.attachPrimitive(this._fanDensPrim);
 
 
@@ -773,6 +774,18 @@ export class ChartManager {
     // or the base color it was clicked to.
     const sigAnchors = this._engine?.dotAnchors?.() ?? new Map();
     this._sigAnchorKey = [...sigAnchors].sort((a, b) => a[0] - b[0]).join(';');
+    // Shift+H pinches: their live extremes — the highest-high candle magenta,
+    // the lowest-low candle neon green — so the active range stands out.
+    for (const d of this._densities ?? []) {
+      if (!d.pinch || d.a > n || !this._engine) continue;
+      let hi = d.a, lo = d.a;
+      for (let i = d.a + 1; i <= n; i++) {
+        if (this._engine._highs[i] > this._engine._highs[hi]) hi = i;
+        if (this._engine._lows[i] < this._engine._lows[lo]) lo = i;
+      }
+      sigAnchors.set(hi, C_PINCH_CANDLE.hi);
+      sigAnchors.set(lo, C_PINCH_CANDLE.lo);
+    }
     const candles = slice.map((b, i) => {
       const time  = (b.Date || b.date || '').slice(0, 10);
       const entry = {
@@ -842,27 +855,50 @@ export class ChartManager {
     this._candles.setData(candles);
     this._candleSlicePrim?.update();
     this._pocFanPrim?.update();
-    // Shift+H density profile: from its anchor to this bar, once the anchor is revealed.
-    // Shift+H density profiles: each from its anchor to this bar, once its anchor is revealed.
+    // Alt+H density profile: from its anchor to this bar, once the anchor is revealed.
+    // Alt+H density profiles: each from its anchor to this bar, once its anchor is revealed.
     // A high / low pair draws two in its place: from the highest high (red)
     // and the lowest low (teal) between its candle and this bar.
     this._fanDensList = [];
+    this._fanPinches = [];
     for (const d of this._densities ?? []) {
-      if (d.auto) {
-        // Alt+H auto pair: re-anchored every bar at the latest confirmed
-        // swing high (red) and swing low (teal) — see _zigzagSwings.
-        const { hi, lo } = this._zigzagSwings(n);
+      if (d.pinch) {
+        // Shift+H pinch, from its own candle: the high / low pair's two fans
+        // (highest high, lowest low since d.a) as direction butterflies on
+        // their plain distributions, static at those candles, their density
+        // POCs across the pinch's span ('bars'), plus the normal volume
+        // profile over it (FanDensityPrimitive, _fanPinches) — the purple /
+        // orange one after a second press (d.dual); 'lines' (a click): only
+        // the two density POCs and the volume profile.
+        if (d.a > n) continue;
+        let hi = d.a, lo = d.a;
+        for (let i = d.a + 1; i <= n; i++) {
+          if (this._engine._highs[i] > this._engine._highs[hi]) hi = i;
+          if (this._engine._lows[i] < this._engine._lows[lo]) lo = i;
+        }
         d.anchors = { hi, lo };        // for checks
-        if (hi != null) this._fanDensList.push({ id: `${d.id}:hi`, parent: d.id, a: hi, top: n, equal: false, view: d.view, rgb: DENS_PAIR_RGB.hi });
-        if (lo != null) this._fanDensList.push({ id: `${d.id}:lo`, parent: d.id, a: lo, top: n, equal: false, view: d.view, rgb: DENS_PAIR_RGB.lo });
+        const v = d.view === 'lines' || d.view === 'anchors' ? 'lines' : 'bars', from = Math.min(hi, lo);
+        // Each density POC line starts at its own extreme candle (pinchFrom).
+        // pinchRecent: the more recent extreme's half (its POC line, the shorter, is dashed).
+        this._fanDensList.push({ id: `${d.id}:phi`, parent: d.id, a: hi, top: n, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.hi, pinchFrom: hi, pinchRecent: hi > lo },
+                               { id: `${d.id}:plo`, parent: d.id, a: lo, top: n, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.lo, pinchFrom: lo, pinchRecent: lo > hi });
+        this._fanPinches.push({ id: d.id, from, top: n, dual: !!d.dual, lines: d.view === 'lines', anchors: d.view === 'anchors' });
         continue;
       }
       if (d.a > n) continue;
-      if (!d.pair) { this._fanDensList.push({ ...d, top: n }); continue; }
+      if (!d.pair && !d.pairDir) { this._fanDensList.push({ ...d, top: n }); continue; }
       let hi = d.a, lo = d.a;
       for (let i = d.a + 1; i <= n; i++) {
         if (this._engine._highs[i] > this._engine._highs[hi]) hi = i;
         if (this._engine._lows[i] < this._engine._lows[lo]) lo = i;
+      }
+      if (d.pairDir) {
+        // Pair direction: the high's and the low's fans, each as a direction
+        // butterfly on its plain distribution; the half's own color only on
+        // its centre line and peak line.
+        this._fanDensList.push({ id: `${d.id}:dhi`, parent: d.id, a: hi, top: n, equal: true, dir: true, view: d.view, rgb: DENS_PAIR_RGB.hi },
+                               { id: `${d.id}:dlo`, parent: d.id, a: lo, top: n, equal: true, dir: true, view: d.view, rgb: DENS_PAIR_RGB.lo });
+        continue;
       }
       if (d.legs) {
         // Legs: earlier extreme → later extreme (ending there), later extreme → now.
@@ -1289,46 +1325,50 @@ export class ChartManager {
     return true;
   }
 
-  /** Shift+H over a candle: an aVWAP density profile from it (avwap_density.js),
+  /** Alt+H over a candle: an aVWAP density profile from it (avwap_density.js),
    * alongside any others. Over a profile's own candle (within
-   * DENS_REANCHOR_BARS) that one steps volume-weighted → equal weight →
-   * high / low pair (two profiles, see avwap_density.js) → the same pair on
-   * one comparable scale → the move's two legs on a true volume scale →
-   * the single profile split by its aVWAPs' direction → off. */
+   * DENS_REANCHOR_BARS) that one steps equal weight (the plain distribution)
+   * → volume-weighted → the plain distribution split by its aVWAPs'
+   * direction → the same for the high's and the low's fans → high / low pair
+   * (two profiles, see avwap_density.js) → the same pair on one comparable
+   * scale → the move's two legs on a true volume scale → off. */
   toggleDensityAtX(x) {
     const i = this.barIndexAtX(x);
     if (i == null) return;
     const list = this._densities ??= [];
-    const d = [...list].reverse().find(p => Math.abs(p.a - i) <= DENS_REANCHOR_BARS);
+    const d = [...list].reverse().find(p => !p.pinch && Math.abs(p.a - i) <= DENS_REANCHOR_BARS);   // Shift+H pinches answer only Shift+H
     if (!d) {
       // A new profile is an undo step (Shift+X / Ctrl+Z remove it).
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
-      list.push({ id, a: i, equal: false, view: 'bars' });
+      list.push({ id, a: i, equal: true, view: 'bars' });   // starts on the plain (equal-weight) distribution
       this._engine?.pushUndoStep({ density: { id } });
-    } else if (d.dir) this._densities = list.filter(p => p !== d);          // last step → removed
-    else if (d.legs) { d.dir = true; d.pair = d.comparable = d.legs = false; }
+    } else if (d.legs) this._densities = list.filter(p => p !== d);         // last step → removed
     else if (d.comparable) d.legs = true;
     else if (d.pair) d.comparable = true;
-    else if (d.equal) { d.equal = false; d.pair = true; }
-    else d.equal = true;
+    else if (d.pairDir) { d.pairDir = false; d.equal = false; d.pair = true; }
+    else if (d.dir) { d.dir = false; d.pairDir = true; }
+    else if (d.equal) d.equal = false;
+    else { d.dir = true; d.equal = true; }   // direction splits the plain (equal-weight) distribution
     if (this._curN >= 0) this.reveal(this._curN);
   }
 
-  /** Alt+H: the auto high / low pair on or off — a Shift+H high / low pair
-   * that needs no anchor and follows replay, re-anchoring each bar at the
-   * latest confirmed swing high and swing low (_zigzagSwings). Clicks step its
-   * views like any profile. */
-  toggleAutoDensityPair() {
+  /** Shift+H over a candle: a pinch from it (see reveal, avwap_density.js);
+   * again over its candle (within DENS_REANCHOR_BARS) swaps its volume
+   * profile for the purple / orange one, and once more removes it; over
+   * another candle adds another. Clicks: everything ↔ the three levels. */
+  togglePinchAtX(x) {
+    const i = this.barIndexAtX(x);
+    if (i == null) return;
     const list = this._densities ??= [];
-    const d = list.find(p => p.auto);
-    if (d) this._densities = list.filter(p => p !== d);
+    const d = [...list].reverse().find(p => p.pinch && Math.abs(p.a - i) <= DENS_REANCHOR_BARS);
+    if (d && !d.dual) d.dual = true;   // second press: the purple / orange volume profile
+    else if (d) this._densities = list.filter(p => p !== d);
     else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
-      list.push({ id, auto: true, view: 'bars' });
+      list.push({ id, a: i, pinch: true, view: 'lines' });   // opens on the strips view (the main one)
       this._engine?.pushUndoStep({ density: { id } });
     }
     if (this._curN >= 0) this.reveal(this._curN);
-    return !d;
   }
 
   /** The latest swing high and swing low confirmed by bar n — ZigZag: a
@@ -1357,14 +1397,22 @@ export class ChartManager {
     return { hi: lastHi, lo: lastLo };
   }
 
-  /** Click at chart-local (x, y) on a Shift+H profile: that one's bars →
+  /** Click at chart-local (x, y) on a Alt+H profile: that one's bars →
    * heatmap → moving heatmap → bars. True if one was hit. */
   toggleDensityWeightAt(x, y) {
     const hit = this._fanDensPrim?.hitTest(x, y);
     const id = (this._fanDensList ?? []).find(D => D.id === hit)?.parent ?? hit;   // a pair's half → its profile
     const d = id != null ? (this._densities ?? []).find(p => p.id === id) : null;
     if (!d) return false;
-    d.view = { bars: 'heat', heat: 'moving', moving: 'bars' }[d.view];
+    // The direction steps' butterflies start static at their anchors; a click floats them first.
+    // The pinch: the levels with the distributions as strips at the right
+    // edge (its main view, where it opens) → the levels with each group's
+    // strip on its own extreme candle and the volume profile as bars →
+    // everything → strips (its volume profile, normal or purple / orange, is
+    // chosen by the key — see togglePinchAtX).
+    d.view = (d.pinch ? { bars: 'lines', lines: 'anchors', anchors: 'bars', dual: 'lines' }
+      : d.dir || d.pairDir ? { bars: 'float', float: 'heat', heat: 'moving', moving: 'bars' }
+      : { bars: 'heat', heat: 'moving', moving: 'bars', float: 'heat' })[d.view];
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
   }
@@ -1391,7 +1439,7 @@ export class ChartManager {
       this._setCandleState(r.candle.mode, r.candle.refIdx, r.candle.endIdx, !!r.candle.sliced);
       return null;
     }
-    if (r?.density) {                        // a Shift+H profile — remove it
+    if (r?.density) {                        // a Alt+H profile — remove it
       this._densities = (this._densities ?? []).filter(p => p.id !== r.density.id);
       if (this._curN >= 0) this.reveal(this._curN);
       return null;
