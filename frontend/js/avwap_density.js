@@ -83,9 +83,10 @@
  * strips right of the current candle (_drawPinchStrips) instead of wide
  * histograms, so fewer candles are covered; a further click ('anchors')
  * puts each group's strip on its own extreme candle instead
- * (_drawAnchorStrips) and the volume profile back as bars. A second Shift+H press draws the volume profile
- * purple / orange instead (F.dual, the '<' profile's 'both': each level's
- * volume against half the POC's, orange above, indigo below, faint). The density POCs take the color of the direction
+ * (_drawAnchorStrips) and the volume profile back as bars. Further Shift+H presses step the volume profile's
+ * mode (F.vp, _pinchVpBar): purple / orange (the '<' profile's 'both': each
+ * level's volume against half the POC's, orange above, indigo below, faint),
+ * then its orange side alone, then liquidity vs volume (the '<' profile's 7th mode). The density POCs take the color of the direction
  * that dominates at their price (pinchPocStyle) — the more recent
  * extreme's dashed, the older one's solid.
  * Volume-weighted counts each aVWAP by the volume traded since its anchor (an
@@ -152,7 +153,19 @@ const DENS_PINCH_VP_RGB   = '255,127,0';     // …in volume orange (as the '<' 
 const DENS_PINCH_VP_ALPHA = 0.32;
 const DENS_PINCH_LVN_RGB  = '116,72,255';    // …indigo for the purple / orange view's thin side (as the '<' profile)…
 const DENS_PINCH_DUAL_ALPHA = 0.3;           // …fainter than the '<' profile's, so it doesn't dominate the pinch (0.55 was too loud)
+// …liquidity vs volume view (as the '<' profile's 7th mode, avwap_replay.js LDIV_*): yellow
+// liquidity outranks volume, orange both high and agreeing, grey volume outranks liquidity…
+const DENS_PINCH_LDIV_RGB   = [null, '255,220,50', '160,160,160', '255,152,0'];   // by class: none, liq, vol, both
+const DENS_PINCH_LDIV_ALPHA = 0.45;          // …as LDIV_ALPHA…
+const DENS_PINCH_LDIV_DIM   = 0.3;           // …and LDIV_DIM_ALPHA for the grey;
+const DENS_PINCH_OUTLINE_W  = 1.5;           // …its volume POC and strongest yellow / grey levels outlined this thick…
+const DENS_PINCH_YELLOW_OUTLINE_RGB = '228,196,45';   // …the strongest yellow and orange levels' outlines a touch dimmer than their bars' colors…
+const DENS_PINCH_ORANGE_OUTLINE_RGB = '228,136,0';
+const DENS_PINCH_GREY_OUTLINE_RGB = '105,105,105';   // …the strongest grey level's outline darker than its bars, so it doesn't glare…
+const DENS_PINCH_OUTLINE_GAP = 1;            // …nested this far apart (px) where several meet on one level…
+const DENS_PINCH_OUTLINE_MIN = 10;           // …and at least this long (px), so an outline around a short or empty bar still reads
 const DENS_PINCH_POC_W    = 2;               // …and the three POC lines' width in the levels view
+const DENS_PINCH_LIT_MIN_H = 3;              // lit POC bars on the pinch volume profile: at least this tall (px), so thin bins keep them
 const DENS_STRIP_W    = 8;      // pinch levels view: each distribution as a vertical strip this wide…
 const DENS_STRIP_GAP  = 3;      // …this far apart…
 const DENS_STRIP_ALPHA = [0.12, 0.9];   // …shaded sparse … dense
@@ -648,6 +661,20 @@ export class FanDensityPrimitive {
     }
     const V = c.vp;
     if (!V || !(V.max > 0)) return;
+    // Liquidity vs volume (F.vp 'ldiv'): D and class per level on the same bins, once.
+    if (F.vp === 'ldiv' && !V.ldiv) {
+      const { D, cls, pocK } = e._liqVolBins(F.from, F.top, V.priceMin, V.binSize, V.bins);
+      let dMax = 0;
+      for (const d of D) dMax = Math.max(dMax, Math.abs(d));
+      // The strongest grey level (volume outranking liquidity most) and the
+      // strongest orange one (both high and agreeing); pocK is the yellow's.
+      let greyK = -1, bothK = -1;
+      for (let k = 0; k < D.length; k++) {
+        if (cls[k] === 2 && (greyK < 0 || -D[k] > -D[greyK])) greyK = k;
+        if (cls[k] === 3 && (bothK < 0 || D[k] > D[bothK])) bothK = k;
+      }
+      V.ldiv = { D, cls, pocK, greyK, bothK, dMax };
+    }
     const ts = this._chart.timeScale(), x0 = ts.logicalToCoordinate(F.from), xr = ts.logicalToCoordinate(F.top);
     if (x0 == null || xr == null) return;
     // Drawn from the current candle rightward, into the empty space past it,
@@ -664,31 +691,16 @@ export class FanDensityPrimitive {
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
       for (let b = 0; b < V.bins.length; b++) {
-        if (!(V.bins[b] > 0) && !F.dual) continue;
+        const bar = this._pinchVpBar(F, V, b, width, pocBin);
+        if (!bar) continue;
         const ya = this._series.priceToCoordinate(V.priceMin + (b + 1) * V.binSize), yb = this._series.priceToCoordinate(V.priceMin + b * V.binSize);
         if (ya == null || yb == null) continue;
-        const t = V.bins[b] / V.max, h = Math.max(1, yb - ya - 0.5);
-        if (b === pocBin) {
-          // The POC's bar, solid bright orange, so the peak stands out.
-          ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},1)`;
-          ctx.fillRect(xs, ya - 0.5, width, h + 1);
-        } else if (F.dual) {
-          // Purple / orange (the '<' profile's 'both'): how far each level's
-          // volume is above half the POC's (orange) or below it (indigo).
-          const hx = Math.max(0, t - 0.5) * 2 * width, lx = Math.max(0, 0.5 - t) * 2 * width;
-          if (lx > 0) { ctx.fillStyle = `rgba(${DENS_PINCH_LVN_RGB},${DENS_PINCH_DUAL_ALPHA})`; ctx.fillRect(xs, ya, lx, h); }
-          if (hx > 0) { ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},${DENS_PINCH_DUAL_ALPHA})`; ctx.fillRect(xs, ya, hx, h); }
-        } else {
-          ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},${DENS_PINCH_VP_ALPHA})`;
-          ctx.fillRect(xs, ya, t * width, h);
-        }
+        this._fillPinchVpBar(ctx, bar, xs, ya, yb);
         yTop = Math.min(yTop, ya); yBot = Math.max(yBot, yb);
       }
       // The bars at the two density POCs' prices, in those POCs' colors.
-      this._litDensityPocBars(ctx, F, V, xs, b => {
-        const t = V.bins[b] / V.max;
-        return F.dual ? Math.max(Math.max(0, t - 0.5), Math.max(0, 0.5 - t)) * 2 * width : t * width;
-      });
+      this._litDensityPocBars(ctx, F, V, xs, b => this._pinchVpBar(F, V, b, width, pocBin)?.len ?? 0);
+      this._strokePinchVpOutlines(ctx, F, V, xs, width, pocBin);
       if (pocY != null) {
         ctx.strokeStyle = `rgba(${DENS_PINCH_VP_RGB},0.95)`;
         ctx.lineWidth = DENS_PINCH_POC_W;
@@ -760,29 +772,15 @@ export class FanDensityPrimitive {
       const xv = xOf(2), mw = Math.max(12, Math.min(vpWidth, this._chart.timeScale().width() - xv - 2));
       const pocBin = Math.floor((V.poc - V.priceMin) / V.binSize);
       for (let b = 0; b < V.bins.length; b++) {
-        const t = V.bins[b] / V.max;
-        if (!(t > 0) && !F.dual) continue;
+        const bar = this._pinchVpBar(F, V, b, mw, pocBin);
+        if (!bar) continue;
         const ya = yOf(V.priceMin + (b + 1) * V.binSize), yb = yOf(V.priceMin + b * V.binSize);
         if (ya == null || yb == null) continue;
-        const h = Math.max(1, yb - ya - 0.5);
-        if (b === pocBin) {
-          // The POC's bar, solid bright orange, so the peak stands out.
-          ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},1)`;
-          ctx.fillRect(xv, ya - 0.5, mw, h + 1);
-        } else if (F.dual) {
-          const hx = Math.max(0, t - 0.5) * 2 * mw, lx = Math.max(0, 0.5 - t) * 2 * mw;
-          if (lx > 0) { ctx.fillStyle = `rgba(${DENS_PINCH_LVN_RGB},${DENS_PINCH_DUAL_ALPHA})`; ctx.fillRect(xv, ya, lx, h); }
-          if (hx > 0) { ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},${DENS_PINCH_DUAL_ALPHA})`; ctx.fillRect(xv, ya, hx, h); }
-        } else {
-          ctx.fillStyle = `rgba(${DENS_PINCH_VP_RGB},${DENS_PINCH_VP_ALPHA})`;
-          ctx.fillRect(xv, ya, t * mw, h);
-        }
+        this._fillPinchVpBar(ctx, bar, xv, ya, yb);
         yTop = Math.min(yTop, ya); yBot = Math.max(yBot, yb);
       }
-      this._litDensityPocBars(ctx, F, V, xv, b => {
-        const t = V.bins[b] / V.max;
-        return F.dual ? Math.max(Math.max(0, t - 0.5), Math.max(0, 0.5 - t)) * 2 * mw : t * mw;
-      });
+      this._litDensityPocBars(ctx, F, V, xv, b => this._pinchVpBar(F, V, b, mw, pocBin)?.len ?? 0);
+      this._strokePinchVpOutlines(ctx, F, V, xv, mw, pocBin);
       if (vpPocY != null) {
         // Across the pinch, ending at the current candle — not into the mini
         // histogram's space (its POC bar is lit instead).
@@ -795,6 +793,96 @@ export class FanDensityPrimitive {
     this._vpGeos.push({ id: F.id, x0, xl: xs, xr: xOf(2) + vpWidth, yTop, yBot, pocY: vpPocY ?? -1e9, poc: V.poc, strips: true });
   }
 
+  /** One level of a pinch's volume profile in its mode (F.vp, chart.js
+   * DENS_PINCH_VP_MODES), width px for the longest bar: { len, segs:
+   * [[len, rgb, alpha]] } (segments laid left to right), or null for none.
+   * 'vol': orange by volume. 'dual': the '<' profile's 'both' — orange as
+   * far as the level is above half the POC's volume, indigo as far as it's
+   * below. 'hvn': only that orange side, no indigo. 'ldiv': the '<'
+   * profile's liquidity vs volume (7th mode, LDIV_*) — yellow where the
+   * level's liquidity rank beats its volume rank (a defended stand the VP
+   * undersells), orange where both are high and agree, grey where volume
+   * beats liquidity (big only from time spent there), all on one scale;
+   * its strongest yellow level solid yellow. The volume POC's bar is solid
+   * orange, at its own length. */
+  _pinchVpBar(F, V, b, width, pocBin) {
+    const t = V.bins[b] / V.max, poc = b === pocBin;
+    let segs;
+    if (F.vp === 'ldiv') {
+      const L = V.ldiv, c = L?.cls[b], d = L?.D[b] ?? 0;
+      const len = L?.dMax > 0 ? Math.abs(d) / L.dMax * width : 0;
+      segs = c && len > 0 ? [[len, DENS_PINCH_LDIV_RGB[c], c === 2 ? DENS_PINCH_LDIV_DIM : DENS_PINCH_LDIV_ALPHA]] : [];
+      // Outlines mark this view's own three peaks — the strongest yellow,
+      // orange and grey levels — so each bar keeps its class color inside
+      // (no lines across the span). Fills stay for the volume POC and the
+      // density POCs. A level can earn several outlines: all are kept,
+      // innermost first, and drawn as nested rings.
+      const outlines = [b === L?.pocK && DENS_PINCH_YELLOW_OUTLINE_RGB, b === L?.bothK && DENS_PINCH_ORANGE_OUTLINE_RGB, b === L?.greyK && DENS_PINCH_GREY_OUTLINE_RGB].filter(Boolean);
+      if (outlines.length && !poc) return { len: Math.max(DENS_PINCH_OUTLINE_MIN, len), segs, outlines };
+      if (outlines.length) {
+        const L2 = Math.max(DENS_PINCH_OUTLINE_MIN, len);
+        return { len: L2, segs: [[L2, DENS_PINCH_VP_RGB, 1]], poc: true, outlines };
+      }
+    } else if (F.vp === 'dual' || F.vp === 'hvn') {
+      const hx = Math.max(0, t - 0.5) * 2 * width, lx = F.vp === 'dual' ? Math.max(0, 0.5 - t) * 2 * width : 0;
+      segs = [lx > 0 && [lx, DENS_PINCH_LVN_RGB, DENS_PINCH_DUAL_ALPHA], hx > 0 && [hx, DENS_PINCH_VP_RGB, DENS_PINCH_DUAL_ALPHA]].filter(Boolean);
+    } else segs = t > 0 ? [[t * width, DENS_PINCH_VP_RGB, DENS_PINCH_VP_ALPHA]] : [];
+    if (poc) { const L = Math.max(3, ...segs.map(g => g[0])); return { len: L, segs: [[L, DENS_PINCH_VP_RGB, 1]], poc: true }; }   // (poc: drawn solid, full bin height)
+    if (!segs.length) return null;
+    return { len: Math.max(...segs.map(g => g[0])), segs };
+  }
+
+  /** Paints a _pinchVpBar from x between ya (top) and yb. Segments overlap
+   * from x (indigo then orange, as the 'both' view draws them). */
+  _fillPinchVpBar(ctx, bar, x, ya, yb) {
+    const h = Math.max(1, yb - ya - 0.5);
+    for (const [len, rgb, a] of bar.segs) {
+      ctx.fillStyle = `rgba(${rgb},${a})`;
+      if (bar.poc) ctx.fillRect(x, ya - 0.5, len, h + 1); else ctx.fillRect(x, ya, len, h);
+    }
+  }
+
+  /** Strokes the outlined bars of a pinch's volume profile (liquidity vs
+   * volume view: _pinchVpBar's outlines) — after the lit density POC bars,
+   * so those can't paint over them. Where outlines coincide — on one level,
+   * or on levels closer than DENS_PINCH_LIT_MIN_H px on screen (neighbouring
+   * bins zoomed out) — they nest as concentric rings around the shared
+   * span, innermost first: yellow, orange, grey; so a mixed
+   * level shows every color it earned instead of the last one drawn. */
+  _strokePinchVpOutlines(ctx, F, V, x, width, pocBin) {
+    if (F.vp !== 'ldiv') return;
+    const order = [DENS_PINCH_YELLOW_OUTLINE_RGB, DENS_PINCH_ORANGE_OUTLINE_RGB, DENS_PINCH_GREY_OUTLINE_RGB];
+    const items = [];
+    for (let b = 0; b < V.bins.length; b++) {
+      const bar = this._pinchVpBar(F, V, b, width, pocBin);
+      if (!bar?.outlines) continue;
+      const ya = this._series.priceToCoordinate(V.priceMin + (b + 1) * V.binSize), yb = this._series.priceToCoordinate(V.priceMin + b * V.binSize);
+      if (ya == null || yb == null) continue;
+      items.push({ ya, yb, yc: (ya + yb) / 2, len: bar.len, outlines: bar.outlines });
+    }
+    items.sort((p, q) => p.yc - q.yc);
+    const clusters = [];
+    for (const it of items) {
+      const c = clusters.at(-1);
+      if (c && it.yc - c.at(-1).yc < DENS_PINCH_LIT_MIN_H) c.push(it); else clusters.push([it]);
+    }
+    const W = DENS_PINCH_OUTLINE_W, step = W + DENS_PINCH_OUTLINE_GAP;
+    ctx.lineWidth = W;
+    for (const c of clusters) {
+      const top = Math.min(...c.map(it => it.ya)), bot = Math.max(...c.map(it => it.yb));
+      const h = Math.max(DENS_PINCH_LIT_MIN_H, bot - top), y0 = Math.round((top + bot) / 2 - h / 2);
+      const len = Math.round(Math.max(...c.map(it => it.len)));
+      const rgbs = order.filter(rgb => c.some(it => it.outlines.includes(rgb)));
+      rgbs.forEach((rgb, k) => {
+        // Ring k: k steps out from the bar on every side but the left (the
+        // profile's baseline stays put).
+        const o = W / 2, grow = k * step;
+        ctx.strokeStyle = `rgba(${rgb},1)`;
+        ctx.strokeRect(Math.round(x) + o, y0 - o - grow, len - 2 * o + grow, Math.round(h) + 2 * o + 2 * grow);
+      });
+    }
+  }
+
   /** A pinch's two density POCs as [{ peak, rgb }] — their prices and line
    * colors (set when the halves drew their lines, pinchPocStyle). */
   _pinchDensityPocs(F) {
@@ -802,21 +890,50 @@ export class FanDensityPrimitive {
     for (const k of ['phi', 'plo']) {
       const D = (this._cm._fanDensList ?? []).find(q => q.id === `${F.id}:${k}`);
       const P = D ? this._byId.get(D.id)?._prof : null;
-      if (P && P.max > 0) out.push({ peak: P.peak, rgb: D._pocDir?.rgb ?? D.rgb });
+      if (P && P.max > 0) out.push({ peak: P.peak, rgb: D._pocDir?.rgb ?? D.rgb, a: D.a });
     }
-    return out;
+    return out.sort((p, q) => p.a - q.a);   // older extreme's group first, as the strips
   }
 
   /** Lights a volume profile's bars at the two density POC prices in those
-   * POCs' line colors, at each bar's own length (len(b) px from x). */
+   * POCs' line colors, at each bar's own length (len(b) px from x).
+   * POCs sharing a bin — the volume POC and either or both density POCs —
+   * split that bar lengthwise into equal segments, one per POC, in strip
+   * order (volume orange, then the older group's, then the more recent
+   * one's), so a coincidence reads as several colors on one bar instead of
+   * the last one painted hiding the rest. Lit bars are at least
+   * DENS_PINCH_LIT_MIN_H px tall, so they survive thin bins.
+   * "Sharing" is judged on screen, not by bin: POCs whose bars would sit
+   * closer than DENS_PINCH_LIT_MIN_H px (neighbouring bins when zoomed out)
+   * merge into one split bar spanning their bins, instead of two padded
+   * bars smearing into each other; zoomed in, they separate again. */
   _litDensityPocBars(ctx, F, V, x, len) {
-    for (const { peak, rgb } of this._pinchDensityPocs(F)) {
-      const b = Math.floor((peak - V.priceMin) / V.binSize);
-      if (b < 0 || b >= V.bins.length) continue;
-      const ya = this._series.priceToCoordinate(V.priceMin + (b + 1) * V.binSize), yb = this._series.priceToCoordinate(V.priceMin + b * V.binSize);
-      if (ya == null || yb == null) continue;
-      ctx.fillStyle = `rgba(${rgb},1)`;
-      ctx.fillRect(x, ya - 0.5, Math.max(3, len(b)), Math.max(1, yb - ya - 0.5) + 1);
+    const binOf = p => Math.floor((p - V.priceMin) / V.binSize);
+    const items = [{ b: binOf(V.poc), rgb: DENS_PINCH_VP_RGB, vol: true },
+                   ...this._pinchDensityPocs(F).map(d => ({ b: binOf(d.peak), rgb: d.rgb }))];
+    for (const it of items) {
+      it.ya = this._series.priceToCoordinate(V.priceMin + (it.b + 1) * V.binSize);
+      it.yb = this._series.priceToCoordinate(V.priceMin + it.b * V.binSize);
+    }
+    const live = items.filter(it => it.b >= 0 && it.b < V.bins.length && it.ya != null && it.yb != null);
+    // Clusters: items in screen order, each joining the previous cluster
+    // when its centre is within the minimum bar height of that cluster's.
+    const order = live.map((it, k) => ({ ...it, k, yc: (it.ya + it.yb) / 2 })).sort((p, q) => p.yc - q.yc);
+    const clusters = [];
+    for (const it of order) {
+      const c = clusters.at(-1);
+      if (c && it.yc - c.at(-1).yc < DENS_PINCH_LIT_MIN_H) c.push(it); else clusters.push([it]);
+    }
+    for (const c of clusters) {
+      if (c.length === 1 && c[0].vol) continue;   // the volume POC alone: already lit solid orange
+      c.sort((p, q) => p.k - q.k);                // segment order: volume, older group, recent group
+      const top = Math.min(...c.map(it => it.ya)), bot = Math.max(...c.map(it => it.yb));
+      const h = Math.max(DENS_PINCH_LIT_MIN_H, bot - top + 0.5), y = (top + bot) / 2 - h / 2;
+      const L = Math.max(3 * c.length, ...c.map(it => len(it.b))), seg = L / c.length;
+      c.forEach((it, k) => {
+        ctx.fillStyle = `rgba(${it.rgb},1)`;
+        ctx.fillRect(Math.round(x + k * seg), y, Math.round(x + (k + 1) * seg) - Math.round(x + k * seg), h);
+      });
     }
   }
 

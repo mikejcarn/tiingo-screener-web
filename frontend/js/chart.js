@@ -270,6 +270,11 @@ const C_UP_DOWN_PICK    = { max: 'rgba(239,83,80,1)', min: 'rgba(38,166,154,1)' 
 const C_PINCH_CANDLE = { hi: 'rgba(255,0,255,1)', lo: 'rgba(57,255,20,1)' };   // Alt+H pinch's live extremes: magenta top, neon bottom   // Shift+H pinch's live extremes: magenta top, neon bottom
 const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Alt+H high / low pair: red top, teal bottom
 const DENS_REANCHOR_BARS = 2;
+// Shift+H presses over a pinch's candle step its volume profile through these
+// (avwap_density.js _pinchVpBar): orange; purple / orange (the '<' profile's
+// 'both'); its orange side alone (no indigo bars); liquidity vs volume
+// (the '<' profile's 7th mode, LDIV_*). One more press removes the pinch.
+const DENS_PINCH_VP_MODES = ['vol', 'dual', 'hvn', 'ldiv'];
 const DENS_SWING_ATR    = 4;     // Shift+H: a swing needs a reversal of 4 × ATR(14) to count (ZigZag; a 10-bar pivot window was too small)   // Alt+H this close to a profile's candle steps it instead of adding one
 const DIST_MODES        = ['standard', 'danchor', 'dhist'];   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
 const DIST_MEASURE_LABEL = { vol: 'crossed vol', volfrac: 'vol share', wick: 'wick−body', wickfrac: 'wick share', liq: 'crossed liq', liqfrac: 'liq share' };
@@ -868,7 +873,8 @@ export class ChartManager {
         // their plain distributions, static at those candles, their density
         // POCs across the pinch's span ('bars'), plus the normal volume
         // profile over it (FanDensityPrimitive, _fanPinches) — the purple /
-        // orange one after a second press (d.dual); 'lines' (a click): only
+        // orange one after a second press, more presses stepping d.vp
+        // (DENS_PINCH_VP_MODES, togglePinchAtX); 'lines' (a click): only
         // the two density POCs and the volume profile.
         if (d.a > n) continue;
         let hi = d.a, lo = d.a;
@@ -882,7 +888,7 @@ export class ChartManager {
         // pinchRecent: the more recent extreme's half (its POC line, the shorter, is dashed).
         this._fanDensList.push({ id: `${d.id}:phi`, parent: d.id, a: hi, top: n, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.hi, pinchFrom: hi, pinchRecent: hi > lo },
                                { id: `${d.id}:plo`, parent: d.id, a: lo, top: n, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.lo, pinchFrom: lo, pinchRecent: lo > hi });
-        this._fanPinches.push({ id: d.id, from, top: n, dual: !!d.dual, lines: d.view === 'lines', anchors: d.view === 'anchors' });
+        this._fanPinches.push({ id: d.id, from, top: n, vp: d.vp ?? 'vol', lines: d.view === 'lines', anchors: d.view === 'anchors' });
         continue;
       }
       if (d.a > n) continue;
@@ -1353,15 +1359,18 @@ export class ChartManager {
   }
 
   /** Shift+H over a candle: a pinch from it (see reveal, avwap_density.js);
-   * again over its candle (within DENS_REANCHOR_BARS) swaps its volume
-   * profile for the purple / orange one, and once more removes it; over
+   * again over its candle (within DENS_REANCHOR_BARS) steps its volume
+   * profile through DENS_PINCH_VP_MODES, and past the last removes it; over
    * another candle adds another. Clicks: everything ↔ the three levels. */
   togglePinchAtX(x) {
     const i = this.barIndexAtX(x);
     if (i == null) return;
     const list = this._densities ??= [];
     const d = [...list].reverse().find(p => p.pinch && Math.abs(p.a - i) <= DENS_REANCHOR_BARS);
-    if (d && !d.dual) d.dual = true;   // second press: the purple / orange volume profile
+    // Each further press steps its volume profile (DENS_PINCH_VP_MODES);
+    // past the last one removes the pinch.
+    const next = d && DENS_PINCH_VP_MODES[DENS_PINCH_VP_MODES.indexOf(d.vp ?? 'vol') + 1];
+    if (next) d.vp = next;
     else if (d) this._densities = list.filter(p => p !== d);
     else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
