@@ -714,7 +714,7 @@ function _wireKeys() {
         _rangeStartIdx = null;
         chartEl.style.cursor = '';
       } else {
-        chart.cycleCandleMode(_lastChartX, sliced, 'dist');
+        chart.cycleCandleMode(_lastChartX, sliced, 'dist', _lastChartY);   // y: over the drawn distribution → steps it
       }
     }
     // Alt+H — aVWAP density profile from the candle under the mouse (several

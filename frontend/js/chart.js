@@ -877,11 +877,7 @@ export class ChartManager {
         // (DENS_PINCH_VP_MODES, togglePinchAtX); 'lines' (a click): only
         // the two density POCs and the volume profile.
         if (d.a > n) continue;
-        let hi = d.a, lo = d.a;
-        for (let i = d.a + 1; i <= n; i++) {
-          if (this._engine._highs[i] > this._engine._highs[hi]) hi = i;
-          if (this._engine._lows[i] < this._engine._lows[lo]) lo = i;
-        }
+        const { hi, lo } = this._pinchExtremes(d.a, n);
         d.anchors = { hi, lo };        // for checks
         const v = d.view === 'lines' || d.view === 'anchors' ? 'lines' : 'bars', from = Math.min(hi, lo);
         // Each density POC line starts at its own extreme candle (pinchFrom).
@@ -1358,7 +1354,9 @@ export class ChartManager {
     if (this._curN >= 0) this.reveal(this._curN);
   }
 
-  /** Shift+H over a candle: a pinch from it (see reveal, avwap_density.js);
+  /** Shift+H over a candle: a pinch from it (see reveal, avwap_density.js) —
+   * or, with one already shown, that one redrawn from it when its extremes
+   * differ (the same extremes step it instead);
    * again over its candle (within DENS_REANCHOR_BARS) steps its volume
    * profile through DENS_PINCH_VP_MODES, and past the last removes it; over
    * another candle adds another. Clicks: everything ↔ the three levels. */
@@ -1366,18 +1364,45 @@ export class ChartManager {
     const i = this.barIndexAtX(x);
     if (i == null) return;
     const list = this._densities ??= [];
-    const d = [...list].reverse().find(p => p.pinch && Math.abs(p.a - i) <= DENS_REANCHOR_BARS);
+    // The pinch it would make is one already shown when it lands on the same
+    // two extremes (highest high and lowest low since the candle, as of the
+    // current bar) — then that one steps, wherever the press was; else one
+    // near its own candle (DENS_REANCHOR_BARS) does.
+    const n = this._curN, ex = n >= 0 && i <= n && this._engine ? this._pinchExtremes(i, n) : null;
+    const same = p => { if (!ex || p.a > n) return false; const q = this._pinchExtremes(p.a, n); return q.hi === ex.hi && q.lo === ex.lo; };
+    const d = [...list].reverse().find(p => p.pinch && same(p))
+      ?? [...list].reverse().find(p => p.pinch && Math.abs(p.a - i) <= DENS_REANCHOR_BARS);
     // Each further press steps its volume profile (DENS_PINCH_VP_MODES);
     // past the last one removes the pinch.
     const next = d && DENS_PINCH_VP_MODES[DENS_PINCH_VP_MODES.indexOf(d.vp ?? 'vol') + 1];
+    const live = !d && [...list].reverse().find(p => p.pinch);
     if (next) d.vp = next;
     else if (d) this._densities = list.filter(p => p !== d);
-    else {
+    else if (live) {
+      // New extremes: the pinch already shown is redrawn from this candle
+      // instead of a second one being added — its volume profile back to
+      // the first mode, its layout (clicks) kept. Undo puts it back.
+      this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
+      live.a = i;
+      delete live.vp;
+    } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a: i, pinch: true, view: 'lines' });   // opens on the strips view (the main one)
       this._engine?.pushUndoStep({ density: { id } });
     }
     if (this._curN >= 0) this.reveal(this._curN);
+  }
+
+  /** A pinch from candle a, as of bar n: { hi, lo } — the highest-high and
+   * lowest-low candles in [a, n] (earliest on ties). */
+  _pinchExtremes(a, n) {
+    const H = this._engine._highs, L = this._engine._lows;
+    let hi = a, lo = a;
+    for (let i = a + 1; i <= n; i++) {
+      if (H[i] > H[hi]) hi = i;
+      if (L[i] < L[lo]) lo = i;
+    }
+    return { hi, lo };
   }
 
   /** The latest swing high and swing low confirmed by bar n — ZigZag: a
@@ -1448,8 +1473,10 @@ export class ChartManager {
       this._setCandleState(r.candle.mode, r.candle.refIdx, r.candle.endIdx, !!r.candle.sliced);
       return null;
     }
-    if (r?.density) {                        // a Alt+H profile — remove it
-      this._densities = (this._densities ?? []).filter(p => p.id !== r.density.id);
+    if (r?.density) {                        // a Alt+H profile — remove it (a redrawn Shift+H pinch: restore it as it was)
+      const prev = r.density.prev;
+      this._densities = prev ? (this._densities ?? []).map(p => (p.id === prev.id ? prev : p))
+        : (this._densities ?? []).filter(p => p.id !== r.density.id);
       if (this._curN >= 0) this.reveal(this._curN);
       return null;
     }
@@ -1475,7 +1502,7 @@ export class ChartManager {
   /** Advance to the next of CANDLE_MODES and redraw. Entering 'sigma'
    * anchors its reference aVWAP at the candle under x (#chart-local px, the
    * last mouse position), if any. Returns the new mode. */
-  cycleCandleMode(x = null, sliced = false, modes = CANDLE_MODES) {
+  cycleCandleMode(x = null, sliced = false, modes = CANDLE_MODES, y = null) {
     if (modes === 'dist') modes = DIST_MODES;     // Shift+N's cycle
     const prev = { mode: this._candleMode, refIdx: this._candleRefIdx, endIdx: this._candleEndIdx, sliced: this._candleSliced };
     const hoveredNow = x != null ? this.barIndexAtX(x) : null;
@@ -1483,7 +1510,12 @@ export class ChartManager {
     // inside its range or off the chart — cycling keeps the range.
     const inRange = this._candleEndIdx != null && (hoveredNow == null
       || (hoveredNow >= this._candleRefIdx && hoveredNow <= this._candleEndIdx));
-    const newCandle = !inRange && this._candleMode !== 'standard' && hoveredNow != null && this._candleRefIdx != null
+    // Shift+N over its own distribution as drawn (its POC lines / value
+    // areas, poc_fan.js hitTest) is that distribution, wherever along it:
+    // it steps on instead of re-anchoring on the hovered candle.
+    const onDist = modes === DIST_MODES && DIST_MODES.includes(this._candleMode) && this._candleMode !== 'standard'
+      && x != null && y != null && !!this._pocFanPrim?.hitTest(x, y);
+    const newCandle = !inRange && !onDist && this._candleMode !== 'standard' && hoveredNow != null && this._candleRefIdx != null
       && Math.abs(hoveredNow - this._candleRefIdx) > CANDLE_REANCHOR_BARS;
     // The other key (Shift+K whole ↔ Shift+J sliced) on the same coloring
     // just switches its drawing — same mode, same anchor / range.
@@ -1500,7 +1532,7 @@ export class ChartManager {
       : modes[(at + 1) % modes.length];
     // Anchor at the hovered candle; mouse off the chart keeps the anchor
     // already in use (σ → relvol), else none (falls back per mode).
-    const keepRange = inRange && this._candleMode !== 'standard';
+    const keepRange = (inRange || onDist) && this._candleMode !== 'standard';
     const refIdx = this._candleMode === 'standard' ? null
       : keepRange ? this._candleRefIdx : (hoveredNow ?? this._candleRefIdx);
     const endIdx = keepRange ? this._candleEndIdx : null;
