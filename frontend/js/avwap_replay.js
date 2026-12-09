@@ -2894,7 +2894,7 @@ export class DynamicVWAPEngine {
     return true;
   }
 
-  /** Every '.' / Shift+. anchor's bar index, at any step of its cycle, and the
+  /** Every '.' / Shift+. anchor's (and Alt+. / Ctrl+. fan's first candle) bar index, at any step of its cycle, and the
    * color its candle is drawn in (see chart.js reveal): its base color, or null
    * for the default yellow. The newest anchor's where several share a candle. */
   dotAnchors() {
@@ -2905,9 +2905,9 @@ export class DynamicVWAPEngine {
       const base = LINE_BASE[e.baseColor ?? 0];
       out.set(e.anchorIdx, base ? `rgba(${base.rgb},${base.candle})` : null);
     }
-    // Alt+. fans: their first candle, likewise.
+    // Alt+. and Ctrl+. fans: their first candle, likewise.
     for (const f of this._manualFans) {
-      if (f.kind !== 'sig') continue;
+      if (f.kind !== 'sig' && f.kind !== 'rank') continue;
       const base = LINE_BASE[f.baseColor ?? 0];
       out.set(f.lo, base ? `rgba(${base.rgb},${base.candle})` : null);
     }

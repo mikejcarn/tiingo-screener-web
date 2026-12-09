@@ -78,7 +78,7 @@ const C_DOWN = 'rgba(239,83,80,1)';
 //              transparency (CANDLE_VOL_ALPHA_MIN) as ratio → 0; above it it brightens to full volume orange at
 //              CANDLE_RELVOL_FULL×. Black only for a bar with genuinely zero
 //              volume. Candles before the anchor stay standard.
-const CANDLE_MODES        = ['standard', 'sigma', 'relvol', 'vpsplit', 'pulse', 'reject', 'liqvol', 'qqemod', 'lambda'];
+const CANDLE_MODES        = ['standard', 'sigma', 'relvol', 'vpsplit', 'pulse', 'reject', 'liqvol', 'qqemod'];   // 'lambda' taken out of the cycle (code kept): add it back to restore
 // 'lambda' — pullback quality vs the preceding push, from the anchor
 // (lambda_ratio.js): each pullback bar by its (speed ratio, volume ratio)
 // quadrant — quiet purple, absorbed teal, thin orange, selling pressure red;
