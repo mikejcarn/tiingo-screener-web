@@ -162,6 +162,19 @@ const DENS_PINCH_OUTLINE_W  = 1.5;           // …its volume POC outlined this 
 const DENS_PINCH_OUTLINE_MIN = 10;           // …and at least this long (px), so the outline around a short or empty bar still reads
 const DENS_PINCH_POC_W    = 2;               // …and the three POC lines' width in the levels view
 const DENS_PINCH_LIT_MIN_H = 3;              // lit POC bars on the pinch volume profile: at least this tall (px), so thin bins keep them
+// Shift+H breakout marks (orange-only step; _evalPinchBreakout): a density POC
+// line counts as colored (not grey) from this steepness (steepK 0…1)…
+export const DENS_BO_MIN_K = 0.25;
+const DENS_BO_UP_RGB  = '57,255,20';     // …a bullish breakout's mark neon green…
+const DENS_BO_DN_RGB  = '255,0,255';     // …a bearish one's magenta…
+const DENS_BO_SIZE    = 5;               // …half-width (px)…
+const DENS_BO_GAP     = 6;               // …this far past the candle's low / high
+// The pinch's aVWAPs view (_drawPinchAvwaps): faint / bright (the ones
+// making the density POC: ending within DENS_AV_NEAR density levels of it)…
+const DENS_AV_ALPHA   = [0.16, 0.7];
+const DENS_AV_NEAR    = 1.5;
+const DENS_AV_MAX     = 300;             // …at most this many lines a group (long spans thinned)…
+const DENS_AV_STEPS   = 8;               // …and their direction colors in this many steepness steps a side
 const DENS_STRIP_W    = 8;      // pinch levels view: each distribution as a vertical strip this wide…
 const DENS_STRIP_GAP  = 3;      // …this far apart…
 const DENS_STRIP_ALPHA = [0.12, 0.9];   // …shaded sparse … dense
@@ -222,6 +235,71 @@ export function fanDensity(engine, a, top, equal, dir = false) {
   return { lo, step, dens, densUp, slUp, slDn, max: dens[peak], sum, peak: lo + (peak + 0.5 + off) * step, n: px.length };
 }
 
+/** The pinch breakout setup's mound test (see _evalPinchBreakout): whether
+ * the volume POC and every price in peaks (the density POCs) sit in one
+ * mound of V ({ priceMin, binSize, bins, max }) — the run of levels above
+ * half the POC's volume around the POC, where an empty level holding a
+ * density POC counts as filled when it touches the mound (bridging to more
+ * orange past it, or at the mound's edge; a run of such levels too). Any
+ * other empty level ends it; a density POC outside the profile is outside. */
+export function pinchMoundHolds(V, poc, peaks) {
+  const nB = V.bins.length, binOf = p => Math.floor((p - V.priceMin) / V.binSize);
+  const densBins = peaks.map(binOf);
+  if (densBins.some(b => b < 0 || b >= nB)) return false;
+  const orange = b => V.bins[b] > V.max / 2, dens = b => densBins.includes(b);
+  const grow = (b, step) => {          // the mound's last level from b going step (±1)
+    for (;;) {
+      let j = b + step;
+      if (j >= 0 && j < nB && orange(j)) { b = j; continue; }
+      while (j >= 0 && j < nB && !orange(j) && dens(j)) j += step;   // density-filled gap levels
+      if (j !== b + step && j >= 0 && j < nB && orange(j)) { b = j; continue; }   // bridged to more orange
+      return j !== b + step ? j - step : b;   // density-filled levels at the edge belong to the mound
+    }
+  };
+  const pb = Math.max(0, Math.min(nB - 1, binOf(poc))), lo = grow(pb, -1), hi = grow(pb, 1);
+  return densBins.every(b => b >= lo && b <= hi);
+}
+
+/** A pinch's pair of anchors, as of bar n: candle a fixed on its side
+ * ('hi': its high is the pair's top; 'lo': its low the bottom) and the
+ * other found — the lowest-low (highest-high) candle in [a, n], earliest on
+ * ties, moving with new extremes. { hi, lo } bar indices. */
+export function pinchPair(engine, a, n, side = 'hi') {
+  const H = engine._highs, L = engine._lows;
+  // The other end is searched after the anchor only, so it's always another
+  // candle (the anchor itself could otherwise be its own opposite extreme
+  // and both groups would be the same fan).
+  if (n <= a) return { hi: a, lo: a };
+  let o = a + 1;
+  if (side === 'lo') { for (let i = a + 2; i <= n; i++) if (H[i] > H[o]) o = i; return { hi: o, lo: a }; }
+  for (let i = a + 2; i <= n; i++) if (L[i] < L[o]) o = i;
+  return { hi: a, lo: o };
+}
+
+/** A Shift+H pinch anchored on candle a (side: see pinchPair), as of bar t, from scratch (the Shift+N
+ * pinch coloring, chart.js): { poc (the volume POC), peaks (the high's and
+ * the low's density POCs), nets (net slope at each, as pinchPocStyle),
+ * ks (steepK of each), setup (pinchMoundHolds) } — peaks null without
+ * both densities — or null without volume. */
+export function pinchStateAt(engine, a, t, side = 'hi') {
+  const { hi, lo } = pinchPair(engine, a, t, side);
+  const h = engine._vpHistogram(Math.min(hi, lo), t, DENS_PINCH_VP_BINS);
+  if (!h) return null;
+  let max = 0;
+  for (const v of h.bins) if (v > max) max = v;
+  if (!(max > 0)) return null;
+  const poc = engine._vpPocValueArea(h.priceMin, h.binSize, h.bins, 0.7).poc;
+  const P = [hi, lo].map(x => fanDensity(engine, x, t, true, true));
+  if (P.some(q => !q || !(q.max > 0))) return { poc, peaks: null, setup: false };
+  const nets = P.map(q => {
+    const k = Math.max(0, Math.min(q.dens.length - 1, Math.floor((q.peak - q.lo) / q.step))), d = q.dens[k];
+    return d > 0 ? (q.slUp[k] - q.slDn[k]) / d : 0;
+  });
+  const peaks = P.map(q => q.peak);
+  return { poc, peaks, nets, ks: nets.map(x => steepK(Math.abs(x))),
+    setup: pinchMoundHolds({ priceMin: h.priceMin, binSize: h.binSize, bins: h.bins, max }, poc, peaks) };
+}
+
 /** Direction view color: steepness k (0..1) along its direction's ramp —
  * rising grey → teal → neon green, falling grey → red → magenta (the σ-zone
  * colors) — so a flat level is grey and the steepest the most electric. */
@@ -234,7 +312,7 @@ function rampRgb(rising, k) {
 /** A level's heatmap color from its net slope (rising minus falling
  * steepness, weighted, ATR per bar): where rising and falling aVWAPs cancel
  * out it's grey, as flat ones are — contested or idle ground. */
-function netRgb(slUp, slDn, dens) {
+export function netRgb(slUp, slDn, dens) {
   const net = dens > 0 ? (slUp - slDn) / dens : 0;
   return rampRgb(net >= 0, steepK(Math.abs(net)));
 }
@@ -258,7 +336,9 @@ function pinchPocStyle(ctx, D, P, width) {
     const k = Math.max(0, Math.min(P.dens.length - 1, Math.floor((P.peak - P.lo) / P.step)));
     const d = P.dens[k], u = d > 0 ? P.densUp[k] / d : 0.5;
     rgb = netRgb(P.slUp[k], P.slDn[k], d);
-    D._pocDir = { rising: P.slUp[k] >= P.slDn[k], u, rgb };   // for checks
+    const net = d > 0 ? (P.slUp[k] - P.slDn[k]) / d : 0;
+    // net / k: the line's direction and how far it is from grey (steepK) — for checks and the breakout marker.
+    D._pocDir = { rising: P.slUp[k] >= P.slDn[k], u, rgb, net, k: steepK(Math.abs(net)) };
   }
   ctx.strokeStyle = `rgba(${rgb},0.95)`;
   ctx.lineWidth = width;
@@ -333,8 +413,9 @@ class DensityView {
       this._geo = py == null ? null : { x0: lx, x1: xt, rows: [], peakY: py, peak: P.peak, lines: true };
       if (py != null) target.useMediaCoordinateSpace(({ context: ctx }) => {
         ctx.save();
-        pinchPocStyle(ctx, D, P, DENS_PINCH_POC_W);
-        ctx.beginPath(); ctx.moveTo(lx, py); ctx.lineTo(xt, py); ctx.stroke();
+        pinchPocStyle(ctx, D, P, DENS_PINCH_POC_W);   // (also sets D._pocDir, which the strips and marks read)
+        // The aVWAPs view (D.noPocLine) leaves the line out: its bright aVWAPs show the POC.
+        if (!D.noPocLine) { ctx.beginPath(); ctx.moveTo(lx, py); ctx.lineTo(xt, py); ctx.stroke(); }
         ctx.restore();
       });
       return;
@@ -535,6 +616,75 @@ class DensityView {
 
 /** Draws the ChartManager's Alt+H profiles (_fanDensList: [{ id, a, top,
  * equal, view }], oldest first) on the candles' pane. */
+/** An aVWAP's direction color key as of bar top (as fanDensity's direction:
+ * its slope over the last DENS_DIR_BARS bars in ATR per bar; flat under
+ * DENS_DIR_FLAT), quantized to DENS_AV_STEPS steepness steps a side so lines
+ * share a few paths: 'f0' flat, else 'u<k>' / 'd<k>'. */
+function avwapColorKey(e, c, top, atr) {
+  const cv = e._cumVol, cp = e._cumPV, vol0 = c > 0 ? cv[c - 1] : 0, pv0 = c > 0 ? cp[c - 1] : 0;
+  const j = Math.max(c, top - DENS_DIR_BARS), vt = cv[top] - vol0, vj = cv[j] - vol0, k = top - j;
+  if (!(vt > 0) || !(vj > 0) || k <= 0 || !(atr > 0)) return 'f0';
+  const sl = ((cp[top] - pv0) / vt - (cp[j] - pv0) / vj) / k / atr;
+  if (Math.abs(sl) < DENS_DIR_FLAT) return 'f0';
+  return `${sl > 0 ? 'u' : 'd'}${Math.round(steepK(Math.abs(sl)) * DENS_AV_STEPS)}`;
+}
+/** A color key's rgb (the direction ramp, rampRgb). */
+export function avwapKeyRgb(key) { return key === 'f0' ? rampRgb(true, 0) : rampRgb(key[0] === 'u', Number(key.slice(1)) / DENS_AV_STEPS); }
+/** An aVWAP from candle c, as of bar top: its value and color key. */
+export function avwapAt(e, c, top, atr = e._getAtr(DENS_ATR)[top]) {
+  const cv = e._cumVol, cp = e._cumPV, v = cv[top] - (c > 0 ? cv[c - 1] : 0);
+  return v > 0 ? { end: (cp[top] - (c > 0 ? cp[c - 1] : 0)) / v, key: avwapColorKey(e, c, top, atr) } : null;
+}
+
+/** Draws fans of aVWAPs as of bar top in media coordinates: for each group
+ * { from, to = top, bright(end, c) → bool, hide(end, c) → bool }, one aVWAP
+ * from each candle in [from, to] (thinned to DENS_AV_MAX), drawn from its
+ * candle to top, in its direction color (avwapColorKey) — faint
+ * (DENS_AV_ALPHA[0]) unless bright(end) (DENS_AV_ALPHA[1]); hide(end) skips
+ * it. Shared by the pinch's aVWAPs view and the Shift+A cycle. */
+export function drawAvwapFan(ctx, chart, series, e, top, groups, alpha = DENS_AV_ALPHA, opts = {}) {
+  const ts = chart.timeScale(), range = ts.getVisibleLogicalRange();
+  if (!range || !e?._cumVol) return;
+  const cv = e._cumVol, cp = e._cumPV, atr = e._getAtr(DENS_ATR)[top];
+  const xFrom = Math.max(0, Math.floor(range.from) - 1), xTo = Math.min(top, Math.ceil(range.to) + 1);   // only what's on screen
+  // opts.minPx (low-res): a point only every this many px along each line
+  // (the last bar always), instead of one per bar.
+  const jStep = opts.minPx ? Math.max(1, Math.ceil(opts.minPx / ts.options().barSpacing)) : 1;
+  const faint = new Map(), bright = new Map();   // color key → Path2D
+  const pathFor = (m, key) => m.get(key) ?? m.set(key, new Path2D()).get(key);
+  for (const g of groups) {
+    const to = Math.min(g.to ?? top, top);
+    // The lines to draw: every candle's (thinned to DENS_AV_MAX), or with
+    // opts.maxLines (low-res) at most that many, picked evenly among the shown ones.
+    const keep = [];
+    const stride = opts.maxLines ? 1 : Math.max(1, Math.ceil((to - g.from + 1) / DENS_AV_MAX));
+    for (let c = g.from; c <= to; c += stride) {
+      const av = avwapAt(e, c, top, atr);
+      if (av && !g.hide?.(av.end, c)) keep.push([c, av]);
+    }
+    const pick = opts.maxLines && keep.length > opts.maxLines
+      ? Array.from({ length: opts.maxLines }, (_, k) => keep[Math.round(k * (keep.length - 1) / (opts.maxLines - 1))])
+      : keep;
+    for (const [c, av] of pick) {
+      const path = pathFor(g.bright?.(av.end, c) ? bright : faint, av.key);
+      const vol0 = c > 0 ? cv[c - 1] : 0, pv0 = c > 0 ? cp[c - 1] : 0;
+      let started = false;
+      for (let j = Math.max(c, xFrom); j <= xTo; j = j < xTo && j + jStep > xTo ? xTo : j + jStep) {
+        const v = cv[j] - vol0;
+        if (!(v > 0)) continue;
+        const x = ts.logicalToCoordinate(j), y = series.priceToCoordinate((cp[j] - pv0) / v);
+        if (x == null || y == null) continue;
+        if (started) path.lineTo(x, y); else { path.moveTo(x, y); started = true; }
+      }
+    }
+  }
+  ctx.save();
+  ctx.lineWidth = 1;
+  for (const [key, path] of faint) { ctx.strokeStyle = `rgba(${avwapKeyRgb(key)},${alpha[0]})`; ctx.stroke(path); }
+  for (const [key, path] of bright) { ctx.strokeStyle = `rgba(${avwapKeyRgb(key)},${alpha[1]})`; ctx.stroke(path); }
+  ctx.restore();
+}
+
 export class FanDensityPrimitive {
   constructor(cm) {
     this._cm = cm;
@@ -641,7 +791,13 @@ export class FanDensityPrimitive {
   _drawPinchVp(target) {
     this._vpGeos = [];
     this._vpCache ??= new Map();
-    for (const F of this._cm._fanPinches ?? []) this._drawOnePinchVp(target, F);
+    for (const F of this._cm._fanPinches ?? []) {
+      if (F.avwaps) this._drawPinchAvwaps(target, F);   // under the rest
+      this._drawOnePinchVp(target, F);
+      const c = this._vpCache.get(F.id);   // only this bar's profile (a skipped draw can leave an older one)
+      if (c?.vp && c.key === `${F.from}|${F.top}`) this._evalPinchBreakout(F, c.vp);
+      if (F.vp === 'hvn') this._drawBreakoutMarks(target, F);
+    }
     this._vpGeo = this._vpGeos.at(-1) ?? null;   // for checks
   }
 
@@ -835,6 +991,97 @@ export class FanDensityPrimitive {
     ctx.lineWidth = W;
     ctx.strokeStyle = `rgba(${bar.outline},1)`;
     ctx.strokeRect(Math.round(x) + o, y - o, Math.round(bar.len) - 2 * o, Math.round(h) + 2 * o);
+  }
+
+  /** The pinch's aVWAPs view (a click — chart.js): every aVWAP of both
+   * groups, as of the current bar — one from each candle from the group's
+   * anchor on, drawn from its candle to now, each colored as it counts in
+   * the density view: its slope over the last DENS_DIR_BARS bars (ATR per
+   * bar) along the direction ramp (rampRgb — grey → teal → neon green
+   * rising, grey → red → magenta falling, more electric the steeper; flat
+   * grey), faint. The ones ending within DENS_AV_NEAR density levels
+   * of their group's density POC are drawn brighter: those are the aVWAPs
+   * that make it. Long spans are thinned to at most DENS_AV_MAX lines a group. */
+  _drawPinchAvwaps(target, F) {
+    const e = this._cm._engine;
+    if (!e?._cumVol || !this._chart || !this._series) return;
+    const groups = [];
+    for (const k of ['phi', 'plo']) {
+      const D = (this._cm._fanDensList ?? []).find(q => q.id === `${F.id}:${k}`);
+      if (!D || D.a > F.top) continue;
+      const P = this._byId.get(D.id)?._prof, near = P ? DENS_AV_NEAR * P.step : 0;
+      groups.push({ from: D.a, bright: (end) => !!P && Math.abs(end - P.peak) <= near });
+    }
+    target.useMediaCoordinateSpace(({ context: ctx }) => drawAvwapFan(ctx, this._chart, this._series, e, F.top, groups));
+  }
+
+  /** The breakout read on a pinch (see DENS_BO_*), judged at its current
+   * bar F.top with the pinch as drawn there (no later bars):
+   *  - setup: the volume POC and both density POCs in one mound — a run of
+   *    levels above half the POC's volume (the orange-only step's bars);
+   *    an empty level holding a density POC counts as filled where it
+   *    touches the mound (at its edge, or bridging to more orange), any
+   *    other empty level ends it;
+   *  - direction: both density POC lines past grey (steepness ≥
+   *    DENS_BO_MIN_K) in the candle's direction (green candle rising, red
+   *    falling);
+   *  - trigger: the candle touching none of the three POCs (green: low
+   *    above all; red: high below all);
+   *  - first: the candle before didn't already clear the POC the same way.
+   * A first trigger with the setup and the direction is a breakout (a
+   * colored mark); anything short of that gets no mark. Marks are
+   * kept per pinch as replay passes each bar (so only bars visited since
+   * the pinch was made or redrawn carry one). */
+  _evalPinchBreakout(F, V) {
+    const e = this._cm._engine, n = F.top;
+    if (!e?._opens || n < 1) return;
+    this._boMarks ??= new Map();
+    let M = this._boMarks.get(F.id);
+    if (!M || M.a !== F.a) this._boMarks.set(F.id, M = { a: F.a, marks: new Map() });
+    if (M.marks.has(n)) return;
+    const O = e._opens, C = e._closes, H = e._highs, Lw = e._lows;
+    const dirOf = i => (C[i] > O[i] ? 1 : C[i] < O[i] ? -1 : 0);
+    const dir = dirOf(n);
+    if (!dir) { M.marks.set(n, null); return; }
+    const poc = V.poc;
+    const clears = i => (dir > 0 ? Lw[i] > poc : H[i] < poc);
+    if (!clears(n) || (dirOf(n - 1) === dir && clears(n - 1))) { M.marks.set(n, null); return; }
+    const halves = ['phi', 'plo'].map(k => (this._cm._fanDensList ?? []).find(q => q.id === `${F.id}:${k}`))
+      .map(D => ({ D, P: D ? this._byId.get(D.id)?._prof : null })).filter(h => h.P && h.P.max > 0);
+    if (halves.length < 2) { M.marks.set(n, null); return; }
+    // Not touching the density POCs either: green, its low above both; red, its high below both.
+    const beyond = halves.every(h => (dir > 0 ? Lw[n] > h.P.peak : H[n] < h.P.peak));
+    if (!beyond) { M.marks.set(n, null); return; }
+    const setup = pinchMoundHolds(V, poc, halves.map(h => h.P.peak));
+    // No mound, no mark: the setup is the precondition, not a near miss.
+    if (!setup) { M.marks.set(n, null); return; }
+    const aligned = halves.every(h => {
+      const pd = h.D._pocDir;
+      return pd && pd.k >= DENS_BO_MIN_K && Math.sign(pd.net) === dir;
+    });
+    M.marks.set(n, aligned ? { dir } : null);   // breakouts only
+  }
+
+  /** The breakout marks of a pinch up to its current bar: a small triangle
+   * under a bullish breakout candle (pointing up) or over a bearish one
+   * (pointing down), neon green / magenta. Drawn only in the orange-only volume profile step. */
+  _drawBreakoutMarks(target, F) {
+    const M = this._boMarks?.get(F.id), e = this._cm._engine;
+    if (!M || M.a !== F.a || !e || !this._chart || !this._series) return;
+    const ts = this._chart.timeScale(), s = DENS_BO_SIZE;
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.save();
+      for (const [i, m] of M.marks) {
+        if (!m || i > F.top) continue;
+        const x = ts.logicalToCoordinate(i);
+        const y = this._series.priceToCoordinate(m.dir > 0 ? e._lows[i] : e._highs[i]);
+        if (x == null || y == null) continue;
+        const tip = m.dir > 0 ? y + DENS_BO_GAP : y - DENS_BO_GAP, base = tip + m.dir * s * 1.2;
+        ctx.fillStyle = `rgba(${m.dir > 0 ? DENS_BO_UP_RGB : DENS_BO_DN_RGB},1)`;
+        ctx.beginPath(); ctx.moveTo(x, tip); ctx.lineTo(x - s, base); ctx.lineTo(x + s, base); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    });
   }
 
   /** A pinch's two density POCs as [{ peak, rgb }] — their prices and line

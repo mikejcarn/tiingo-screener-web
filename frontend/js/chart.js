@@ -29,7 +29,9 @@ import { buildQqemod } from './qqemod.js';
 import { computeLambdaRatio, detectLambdaSide, LAMBDA_COLORS, LAMBDA_BAND_COLORS } from './lambda_ratio.js';
 import { FanDist } from './fan_dist.js';
 import { PocFan, PocFanPrimitive } from './poc_fan.js';
-import { FanDensityPrimitive } from './avwap_density.js';
+import { FanDensityPrimitive, pinchStateAt, pinchPair, DENS_BO_MIN_K } from './avwap_density.js';
+import { AvwapClusterPrimitive } from './avwap_cluster.js';
+import { ZoneMapPrimitive } from './avwap_zones.js';
 import { OBZoneSeries } from './ob_zone_series.js';
 import { FVGZoneSeries } from './fvg_zone_series.js';
 import { GapZoneSeries } from './gap_zone_series.js';
@@ -270,13 +272,28 @@ const C_UP_DOWN_PICK    = { max: 'rgba(239,83,80,1)', min: 'rgba(38,166,154,1)' 
 const C_PINCH_CANDLE = { hi: 'rgba(255,0,255,1)', lo: 'rgba(57,255,20,1)' };   // Alt+H pinch's live extremes: magenta top, neon bottom   // Shift+H pinch's live extremes: magenta top, neon bottom
 const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Alt+H high / low pair: red top, teal bottom
 const DENS_REANCHOR_BARS = 2;
+const AVC_STEPS = ['members', 'dual', 'va'];   // Shift+A presses over its anchor: then removed ('zones' is a click on 'members')
+const ZM_STEPS  = ['size', 'tape', 'persist', 'confl'];   // Shift+D (avwap_zones.js), likewise
 // Shift+H presses over a pinch's candle step its volume profile through these
 // (avwap_density.js _pinchVpBar): orange; purple / orange (the '<' profile's
 // 'both'); its orange side alone (no indigo bars); liquidity vs volume
 // (the '<' profile's 7th mode, LDIV_*). One more press removes the pinch.
 const DENS_PINCH_VP_MODES = ['vol', 'dual', 'hvn', 'ldiv'];
 const DENS_SWING_ATR    = 4;     // Shift+H: a swing needs a reversal of 4 × ATR(14) to count (ZigZag; a 10-bar pivot window was too small)   // Alt+H this close to a profile's candle steps it instead of adding one
-const DIST_MODES        = ['standard', 'danchor', 'dhist'];   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
+const DIST_MODES        = ['standard', 'danchor', 'dhist', 'dpinch'];
+// 'dpinch' — the Shift+H pinch breakout read as a candle coloring: each bar
+// judged as if a pinch had been made from the anchor, as of that bar (its own
+// extremes, volume POC, density POCs and mound — avwap_density.js
+// pinchStateAt; nothing after it). Breakout (the orange-only step's marker:
+// setup, both density POC lines colored its way, touching none of the three
+// POCs, the first such candle) bright neon green / magenta; holding away
+// (each candle after it still clear of all three POCs on that side) the same
+// fainter; coiled (the three POCs in one mound, no breakout) dim amber;
+// otherwise dark grey. Sliced: each price by where it sits against the three
+// POCs — past all of them neon / magenta, between them amber — stronger with
+// the setup in place.
+const RGB_PINCH_COIL    = [255, 176, 0];
+const PINCH_TONE_K      = { bo: 1, hold: 0.4, coil: 0.45, none: 0.12 };   // + 'dpos', 'dz', 'dsqueeze', 'dtouch', 'ddense', 'dsplit'
 const DIST_MEASURE_LABEL = { vol: 'crossed vol', volfrac: 'vol share', wick: 'wick−body', wickfrac: 'wick share', liq: 'crossed liq', liqfrac: 'liq share' };
 const DIST_MEASURE_RGB  = { vol: RGB_VOLUME.split(',').map(Number), volfrac: RGB_VOLUME.split(',').map(Number), wick: [196, 192, 184], wickfrac: [160, 160, 160], liq: [90, 170, 255], liqfrac: [90, 170, 255] };
 const DIST_BEYOND_FULL  = 1;
@@ -599,6 +616,10 @@ export class ChartManager {
     this._candles.attachPrimitive(this._pocFanPrim);
     this._fanDensPrim = new FanDensityPrimitive(this);   // Alt+H aVWAP density profiles, draws _fanDensList
     this._candles.attachPrimitive(this._fanDensPrim);
+    this._avClusterPrim = new AvwapClusterPrimitive(this);   // Shift+A aVWAP clusters, draws _avClusterList
+    this._candles.attachPrimitive(this._avClusterPrim);
+    this._zoneMapPrim = new ZoneMapPrimitive(this);   // Shift+D aVWAP density zone maps, draws _zoneMapList
+    this._candles.attachPrimitive(this._zoneMapPrim);
 
 
     // Overlay series — transparent body, thick wicks/borders at divergence pivot bars
@@ -782,12 +803,9 @@ export class ChartManager {
     // Shift+H pinches: their live extremes — the highest-high candle magenta,
     // the lowest-low candle neon green — so the active range stands out.
     for (const d of this._densities ?? []) {
+      if ((d.cluster || d.zmap) && d.a <= n) { sigAnchors.set(d.a, null); continue; }   // Shift+A / Shift+D: its anchor yellow
       if (!d.pinch || d.a > n || !this._engine) continue;
-      let hi = d.a, lo = d.a;
-      for (let i = d.a + 1; i <= n; i++) {
-        if (this._engine._highs[i] > this._engine._highs[hi]) hi = i;
-        if (this._engine._lows[i] < this._engine._lows[lo]) lo = i;
-      }
+      const { hi, lo } = this._pinchExtremes(d.a, this._pinchTop(d, n), d.side);
       sigAnchors.set(hi, C_PINCH_CANDLE.hi);
       sigAnchors.set(lo, C_PINCH_CANDLE.lo);
     }
@@ -866,7 +884,21 @@ export class ChartManager {
     // and the lowest low (teal) between its candle and this bar.
     this._fanDensList = [];
     this._fanPinches = [];
+    this._avClusterList = [];
+    this._zoneMapList = [];
     for (const d of this._densities ?? []) {
+      if (d.zmap) {
+        // Shift+D zone maps (avwap_zones.js): from its anchor to this bar, or to its window's end.
+        if (d.a <= n) this._zoneMapList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step, dirTape: !!d.dirTape, sizeView: d.sizeView });
+        continue;
+      }
+      if (d.cluster) {
+        // Shift+A aVWAP clusters (avwap_cluster.js): from its anchor to this
+        // bar, or to its window's end.
+        if (d.a <= n) this._avClusterList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n),
+          step: d.step === 'members' && d.allLines ? 'zones' : d.step, lowRes: !!d.lowRes });   // clicks: members ↔ every aVWAP; value area full ↔ low-res
+        continue;
+      }
       if (d.pinch) {
         // Shift+H pinch, from its own candle: the high / low pair's two fans
         // (highest high, lowest low since d.a) as direction butterflies on
@@ -877,14 +909,15 @@ export class ChartManager {
         // (DENS_PINCH_VP_MODES, togglePinchAtX); 'lines' (a click): only
         // the two density POCs and the volume profile.
         if (d.a > n) continue;
-        const { hi, lo } = this._pinchExtremes(d.a, n);
+        const pt = this._pinchTop(d, n);   // its window's end (',' then Shift+H), or the current bar
+        const { hi, lo } = this._pinchExtremes(d.a, pt, d.side);
         d.anchors = { hi, lo };        // for checks
-        const v = d.view === 'lines' || d.view === 'anchors' ? 'lines' : 'bars', from = Math.min(hi, lo);
+        const v = d.view === 'lines' || d.view === 'anchors' || d.view === 'avwaps' ? 'lines' : 'bars', from = Math.min(hi, lo);
         // Each density POC line starts at its own extreme candle (pinchFrom).
         // pinchRecent: the more recent extreme's half (its POC line, the shorter, is dashed).
-        this._fanDensList.push({ id: `${d.id}:phi`, parent: d.id, a: hi, top: n, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.hi, pinchFrom: hi, pinchRecent: hi > lo },
-                               { id: `${d.id}:plo`, parent: d.id, a: lo, top: n, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.lo, pinchFrom: lo, pinchRecent: lo > hi });
-        this._fanPinches.push({ id: d.id, from, top: n, vp: d.vp ?? 'vol', lines: d.view === 'lines', anchors: d.view === 'anchors' });
+        this._fanDensList.push({ id: `${d.id}:phi`, parent: d.id, a: hi, top: pt, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.hi, noPocLine: d.view === 'avwaps', pinchFrom: hi, pinchRecent: hi > lo },
+                               { id: `${d.id}:plo`, parent: d.id, a: lo, top: pt, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.lo, noPocLine: d.view === 'avwaps', pinchFrom: lo, pinchRecent: lo > hi });
+        this._fanPinches.push({ id: d.id, a: d.a, from, top: pt, vp: d.vp ?? 'vol', lines: d.view === 'lines' || d.view === 'avwaps', anchors: d.view === 'anchors', avwaps: d.view === 'avwaps' });
         continue;
       }
       if (d.a > n) continue;
@@ -914,6 +947,8 @@ export class ChartManager {
                              { id: `${d.id}:lo`, parent: d.id, a: lo, top: n, equal: false, view: d.view, rgb: DENS_PAIR_RGB.lo, comparable });
     }
     this._fanDensPrim?.update();
+    this._avClusterPrim?.update();
+    this._zoneMapPrim?.update();
     for (const [col, series] of Object.entries(this._paneSeries)) {
       series.setData(this._paneData[col].slice(0, n + 1));
     }
@@ -1338,7 +1373,7 @@ export class ChartManager {
     const i = this.barIndexAtX(x);
     if (i == null) return;
     const list = this._densities ??= [];
-    const d = [...list].reverse().find(p => !p.pinch && Math.abs(p.a - i) <= DENS_REANCHOR_BARS);   // Shift+H pinches answer only Shift+H
+    const d = [...list].reverse().find(p => !p.pinch && !p.cluster && !p.zmap && Math.abs(p.a - i) <= DENS_REANCHOR_BARS);   // Shift+H pinches answer only Shift+H
     if (!d) {
       // A new profile is an undo step (Shift+X / Ctrl+Z remove it).
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
@@ -1354,24 +1389,28 @@ export class ChartManager {
     if (this._curN >= 0) this.reveal(this._curN);
   }
 
-  /** Shift+H over a candle: a pinch from it (see reveal, avwap_density.js) —
-   * or, with one already shown, that one redrawn from it when its extremes
-   * differ (the same extremes step it instead);
+  /** Shift+H over a candle: a pinch anchored on it (see reveal,
+   * avwap_density.js) — the candle is one of the pair, fixed: its high when
+   * the mouse is on its upper half (or above), its low on the lower half (or
+   * below) (_pinchSideAt); the other is found: the lowest low (highest high)
+   * since it, moving with new extremes. With one already shown, that one is
+   * redrawn from it when the pair differs (the same pair steps it instead);
    * again over its candle (within DENS_REANCHOR_BARS) steps its volume
    * profile through DENS_PINCH_VP_MODES, and past the last removes it; over
    * another candle adds another. Clicks: everything ↔ the three levels. */
-  togglePinchAtX(x) {
+  togglePinchAtX(x, y = null) {
     const i = this.barIndexAtX(x);
     if (i == null) return;
     const list = this._densities ??= [];
+    const side = this._pinchSideAt(i, y);
     // The pinch it would make is one already shown when it lands on the same
-    // two extremes (highest high and lowest low since the candle, as of the
-    // current bar) — then that one steps, wherever the press was; else one
-    // near its own candle (DENS_REANCHOR_BARS) does.
-    const n = this._curN, ex = n >= 0 && i <= n && this._engine ? this._pinchExtremes(i, n) : null;
-    const same = p => { if (!ex || p.a > n) return false; const q = this._pinchExtremes(p.a, n); return q.hi === ex.hi && q.lo === ex.lo; };
+    // pair (as of the current bar) — then that one steps, wherever the press
+    // was; else one near its own candle (DENS_REANCHOR_BARS) does.
+    const n = this._curN, ex = n >= 0 && i <= n && this._engine ? this._pinchExtremes(i, n, side) : null;
+    const same = p => { if (!ex || p.a > n || p.end != null) return false; const q = this._pinchExtremes(p.a, n, p.side); return q.hi === ex.hi && q.lo === ex.lo; };
     const d = [...list].reverse().find(p => p.pinch && same(p))
-      ?? [...list].reverse().find(p => p.pinch && Math.abs(p.a - i) <= DENS_REANCHOR_BARS);
+      ?? [...list].reverse().find(p => p.pinch && (p.side ?? 'hi') === side && Math.abs(p.a - i) <= DENS_REANCHOR_BARS)   // the other half switches side instead
+      ?? [...list].reverse().find(p => p.pinch && p.end != null && Math.abs(p.end - i) <= DENS_REANCHOR_BARS);   // a windowed one: also over its end
     // Each further press steps its volume profile (DENS_PINCH_VP_MODES);
     // past the last one removes the pinch.
     const next = d && DENS_PINCH_VP_MODES[DENS_PINCH_VP_MODES.indexOf(d.vp ?? 'vol') + 1];
@@ -1384,25 +1423,159 @@ export class ChartManager {
       // the first mode, its layout (clicks) kept. Undo puts it back.
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       live.a = i;
+      live.side = side;
+      delete live.end;   // a plain press: no window
       delete live.vp;
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
-      list.push({ id, a: i, pinch: true, view: 'lines' });   // opens on the strips view (the main one)
+      list.push({ id, a: i, side, pinch: true, view: 'lines' });   // opens on the strips view (the main one)
       this._engine?.pushUndoStep({ density: { id } });
     }
     if (this._curN >= 0) this.reveal(this._curN);
   }
 
-  /** A pinch from candle a, as of bar n: { hi, lo } — the highest-high and
-   * lowest-low candles in [a, n] (earliest on ties). */
-  _pinchExtremes(a, n) {
-    const H = this._engine._highs, L = this._engine._lows;
-    let hi = a, lo = a;
-    for (let i = a + 1; i <= n; i++) {
-      if (H[i] > H[hi]) hi = i;
-      if (L[i] < L[lo]) lo = i;
+  /** ',' then Shift+H: a pinch over the window [range start, candle under
+   * x] — anchored on its first candle (its side by its structure within the
+   * window, _pinchSideAt), the other end found inside the window, and
+   * everything (groups, density POCs, volume profile, marks) stopping at the
+   * window's end. Redraws the pinch shown, if any (undo puts it back), else
+   * adds one. Start and end within DENS_REANCHOR_BARS → a plain Shift+H. */
+  setPinchRangeAtX(startIdx, x, y = null) {
+    const j = this.barIndexAtX(x);
+    if (j == null) return;
+    if (Math.abs(j - startIdx) <= DENS_REANCHOR_BARS) { this.togglePinchAtX(x, y); return; }
+    const a = Math.min(startIdx, j), end = Math.max(startIdx, j);
+    const side = this._pinchSideAt(a, null, end);
+    const list = this._densities ??= [];
+    const live = [...list].reverse().find(p => p.pinch);
+    if (live) {
+      this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
+      Object.assign(live, { a, side, end });
+      delete live.vp;
+    } else {
+      const id = this._densSeq = (this._densSeq ?? 0) + 1;
+      list.push({ id, a, side, end, pinch: true, view: 'lines' });
+      this._engine?.pushUndoStep({ density: { id } });
     }
-    return { hi, lo };
+    if (this._curN >= 0) this.reveal(this._curN);
+  }
+
+  /** Shift+A over a candle: aVWAP clusters from it (avwap_cluster.js) —
+   * one at a time. Again over its anchor (or a window's end, within
+   * DENS_REANCHOR_BARS) steps it 'members' → 'dual' → 'va' → removed; elsewhere
+   * the one shown is redrawn from there (undo puts it back). */
+  toggleClusterAtX(x) { this._toggleAnchoredAtX('cluster', AVC_STEPS, x); }
+
+  /** A click on a Shift+A view (its bands or histogram): members only ↔
+   * every aVWAP with the members bright ('zones'); the value area full ↔
+   * low-res (fewer, coarser lines — replay speed). True if hit. */
+  toggleClusterLinesAt(x, y) {
+    const id = this._avClusterPrim?.hitTest(x, y);
+    const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.cluster) : null;
+    if (!d || (d.step !== 'members' && d.step !== 'va')) return false;
+    if (d.step === 'va') d.lowRes = !d.lowRes; else d.allLines = !d.allLines;
+    if (this._curN >= 0) this.reveal(this._curN);
+    return true;
+  }
+
+  /** A click on a Shift+D view: the tape purple / orange ↔ direction (teal /
+   * red); size vs count's histogram steps difference → both distributions →
+   * weighted aVWAPs. True if hit. */
+  toggleZoneTapeAt(x, y) {
+    const id = this._zoneMapPrim?.hitTest(x, y);
+    const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.zmap) : null;
+    if (!d || (d.step !== 'tape' && d.step !== 'size')) return false;
+    if (d.step === 'tape') d.dirTape = !d.dirTape;
+    else d.sizeView = { rmap: 'map', map: 'diff', diff: 'both', both: 'ratio', ratio: 'rmap' }[d.sizeView ?? 'rmap'];
+    if (this._curN >= 0) this.reveal(this._curN);
+    return true;
+  }
+
+  /** Shift+D over a candle: aVWAP density zone maps from it (avwap_zones.js),
+   * stepped 'tape' → 'persist' → 'size' → 'confl' → removed — as Shift+A. */
+  toggleZoneMapAtX(x) { this._toggleAnchoredAtX('zmap', ZM_STEPS, x); }
+
+  /** Shift+A / Shift+D: one entry of kind flag at a time. Again over its
+   * anchor (or a window's end, within DENS_REANCHOR_BARS) steps it through
+   * steps, then removes it; elsewhere the one shown is redrawn from there
+   * (undo puts it back); none shown → a new one. */
+  _toggleAnchoredAtX(flag, steps, x) {
+    const i = this.barIndexAtX(x);
+    if (i == null) return;
+    const list = this._densities ??= [];
+    const live = [...list].reverse().find(p => p[flag]);
+    const near = live && (Math.abs(live.a - i) <= DENS_REANCHOR_BARS || (live.end != null && Math.abs(live.end - i) <= DENS_REANCHOR_BARS));
+    if (near) {
+      const next = steps[steps.indexOf(live.step) + 1];
+      if (next) live.step = next;
+      else this._densities = list.filter(p => p !== live);
+    } else if (live) {
+      this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
+      Object.assign(live, { a: i, step: steps[0] });
+      delete live.end; delete live.allLines; delete live.dirTape; delete live.sizeView;   // a fresh start: no window, no click view
+    } else {
+      const id = this._densSeq = (this._densSeq ?? 0) + 1;
+      list.push({ id, a: i, [flag]: true, step: steps[0] });
+      this._engine?.pushUndoStep({ density: { id } });
+    }
+    if (this._curN >= 0) this.reveal(this._curN);
+  }
+
+  /** ',' then Shift+A: aVWAP clusters over the window [range start, candle
+   * under x] — one aVWAP from each of its candles, as of its end. Redraws the
+   * one shown (undo puts it back), else adds one. A window of
+   * DENS_REANCHOR_BARS or less → a plain Shift+A. */
+  setClusterRangeAtX(startIdx, x) { this._setAnchoredRangeAtX('cluster', AVC_STEPS, startIdx, x); }
+
+  /** ',' then Shift+D: the zone maps over the window — as Shift+A's. */
+  setZoneMapRangeAtX(startIdx, x) { this._setAnchoredRangeAtX('zmap', ZM_STEPS, startIdx, x); }
+
+  _setAnchoredRangeAtX(flag, steps, startIdx, x) {
+    const j = this.barIndexAtX(x);
+    if (j == null) return;
+    if (Math.abs(j - startIdx) <= DENS_REANCHOR_BARS) { this._toggleAnchoredAtX(flag, steps, x); return; }
+    const a = Math.min(startIdx, j), end = Math.max(startIdx, j);
+    const list = this._densities ??= [];
+    const live = [...list].reverse().find(p => p[flag]);
+    if (live) {
+      this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
+      Object.assign(live, { a, end, step: steps[0] });
+      delete live.allLines; delete live.dirTape; delete live.sizeView;
+    } else {
+      const id = this._densSeq = (this._densSeq ?? 0) + 1;
+      list.push({ id, a, end, [flag]: true, step: steps[0] });
+      this._engine?.pushUndoStep({ density: { id } });
+    }
+    if (this._curN >= 0) this.reveal(this._curN);
+  }
+
+  /** A pinch's last bar as of bar n: its window's end, if it has one, else n. */
+  _pinchTop(d, n) { return d.end != null ? Math.min(d.end, n) : n; }
+
+  /** A pinch anchored on candle a, as of bar n: { hi, lo } — see
+   * avwap_density.js pinchPair (a fixed on its side, the other found). */
+  _pinchExtremes(a, n, side) {
+    return pinchPair(this._engine, a, n, side);
+  }
+
+  /** Which side of candle i a pinch anchors (Shift+H / Shift+N): 'hi' if
+   * no later bar (to the current one) has gone above its high, 'lo' if none
+   * has gone below its low; when both or neither, the mouse (chart-local y)
+   * decides — its upper half or above 'hi', lower half or below 'lo'. */
+  _pinchSideAt(i, y, last = null) {
+    const E = this._engine, H = E?._highs, L = E?._lows;
+    if (!H) return 'hi';
+    // The candle's own structure first: a high no later bar (to the current
+    // one) has gone above is the top; a low none has gone below, the bottom.
+    // Only when both or neither hold does the mouse decide (its upper half or
+    // above → its high, lower half or below → its low).
+    const n = Math.max(i, last ?? this._curN);   // a window's end, or the current bar
+    let above = false, below = false;
+    for (let j = i + 1; j <= n; j++) { if (H[j] > H[i]) above = true; if (L[j] < L[i]) below = true; }
+    if (above !== below) return above ? 'lo' : 'hi';
+    const p = y != null ? this._candles?.coordinateToPrice(y) : null;
+    if (p != null && Number.isFinite(p)) return p >= (H[i] + L[i]) / 2 ? 'hi' : 'lo';
+    return 'hi';
   }
 
   /** The latest swing high and swing low confirmed by bar n — ZigZag: a
@@ -1440,11 +1613,12 @@ export class ChartManager {
     if (!d) return false;
     // The direction steps' butterflies start static at their anchors; a click floats them first.
     // The pinch: the levels with the distributions as strips at the right
-    // edge (its main view, where it opens) → the levels with each group's
+    // edge (its main view, where it opens) → the same with every aVWAP of
+    // both groups drawn (avwap_density.js _drawPinchAvwaps) → the levels with each group's
     // strip on its own extreme candle and the volume profile as bars →
     // everything → strips (its volume profile, normal or purple / orange, is
     // chosen by the key — see togglePinchAtX).
-    d.view = (d.pinch ? { bars: 'lines', lines: 'anchors', anchors: 'bars', dual: 'lines' }
+    d.view = (d.pinch ? { bars: 'lines', lines: 'avwaps', avwaps: 'anchors', anchors: 'bars', dual: 'lines' }
       : d.dir || d.pairDir ? { bars: 'float', float: 'heat', heat: 'moving', moving: 'bars' }
       : { bars: 'heat', heat: 'moving', moving: 'bars', float: 'heat' })[d.view];
     if (this._curN >= 0) this.reveal(this._curN);
@@ -1536,6 +1710,9 @@ export class ChartManager {
     const refIdx = this._candleMode === 'standard' ? null
       : keepRange ? this._candleRefIdx : (hoveredNow ?? this._candleRefIdx);
     const endIdx = keepRange ? this._candleEndIdx : null;
+    // Shift+N's pinch step: the side the anchor candle takes (its high or
+    // low, by the mouse's height over it — _pinchSideAt), set where it's anchored.
+    if (modes === DIST_MODES && !keepRange && refIdx != null && refIdx === hoveredNow) this._candlePinchSide = { a: refIdx, side: this._pinchSideAt(refIdx, y) };
     // Switching a coloring on (from standard) or re-anchoring it is an undo
     // step (Shift+X / Ctrl+Z restore `prev`); cycling σ → relvol → standard
     // on the same anchor isn't.
@@ -1843,12 +2020,64 @@ export class ChartManager {
     return null;
   }
 
+  /** Shift+N 'dpinch' (see DIST_MODES): each bar of [a, top] classed by the
+   * pinch breakout read as of that bar — pinch states cached per anchor and
+   * extended as replay moves on (as of each bar, so they never change). */
+  _pinchTint(a, top) {
+    const E = this._engine;
+    let Cc = this._pinchTintCache;
+    const side = this._candlePinchSide?.a === a ? this._candlePinchSide.side : this._pinchSideAt(a, null);
+    if (!Cc || Cc.a !== a || Cc.side !== side || Cc.engine !== E || Cc.bars !== E._bars) Cc = this._pinchTintCache = { a, side, engine: E, bars: E._bars, st: [] };
+    for (let t = a + Cc.st.length; t <= top; t++) Cc.st.push(pinchStateAt(E, a, t, side));
+    const O = E._opens, C = E._closes, H = E._highs, L = E._lows;
+    const dirOf = i => (C[i] > O[i] ? 1 : C[i] < O[i] ? -1 : 0);
+    const levels = S => (S?.peaks ? [S.poc, ...S.peaks] : null);
+    // Clear of all three POCs (as of S) on side d: green, low above all; red, high below all.
+    const clear = (i, d, S) => { const v = levels(S); return !!v && (d > 0 ? L[i] > Math.max(...v) : H[i] < Math.min(...v)); };
+    const aligned = (S, d) => S.ks.every(k => k >= DENS_BO_MIN_K) && S.nets.every(x => Math.sign(x) === d);
+    const cls = [];
+    let run = 0;
+    for (let t = a; t <= top; t++) {
+      const S = Cc.st[t - a], d = dirOf(t);
+      if (d && S?.setup && clear(t, d, S) && !(t > a && dirOf(t - 1) === d && clear(t - 1, d, S)) && aligned(S, d)) {
+        cls.push({ c: 'bo', d }); run = d;
+      } else if (run && clear(t, run, S)) cls.push({ c: 'hold', d: run });
+      else { run = 0; cls.push({ c: S?.setup ? 'coil' : 'none', d: 0 }); }
+    }
+    const rgba = (rgb, al) => `rgba(${rgb.map(Math.round).join(',')},${Math.max(0, Math.min(1, al)).toFixed(3)})`;
+    const mix = (p, q, t) => p.map((x, k) => x + (q[k] - x) * t);
+    const toneOf = k => (k.d ? { rgb: RGB_SIGMA_EXTREME[k.d > 0 ? 0 : 1], k: PINCH_TONE_K[k.c] }
+      : { rgb: k.c === 'coil' ? RGB_PINCH_COIL : RGB_DIST_GREY, k: PINCH_TONE_K[k.c] });
+    const fillOf = t => rgba(t.rgb, t.k);
+    const edgeOf = t => rgba(mix(RGB_DIST_GREY, t.rgb, t.k), DIST_EDGE_MIN + (1 - DIST_EDGE_MIN) * t.k);
+    const solid = c => ({ fill: c, edge: c, wick: c });
+    if (this._candleSliced) this._candleSlice = { from: a, to: top,
+      colorAt: (i, p) => {
+        const S = Cc.st[i - a], v = levels(S);
+        if (!v) return null;
+        const hi = Math.max(...v), lo = Math.min(...v), k = S.setup ? 0.75 : 0.2;
+        return rgba(p > hi ? RGB_SIGMA_EXTREME[0] : p < lo ? RGB_SIGMA_EXTREME[1] : RGB_PINCH_COIL, k);
+      },
+      wickAt: i => (cls[i - a] ? edgeOf(toneOf(cls[i - a])) : null),
+      edgeAt: i => (cls[i - a] ? edgeOf(toneOf(cls[i - a])) : null),
+    };
+    return (i, e) => {
+      if (i < a || i > top) return null;
+      if (i === a) return solid(C_CANDLE_POC);   // the anchor yellow
+      const k = cls[i - a];
+      if (!k) return null;
+      const t = toneOf(k), edge = edgeOf(t);
+      return { fill: fillOf(t), edge, wick: edge };
+    };
+  }
+
   /** The Shift+N modes (see DIST_MODES): body color function over [a, top]
    * from the anchor's FanDist — body from the weighted distribution, border
    * and wicks from the full one — setting _candleSlice when sliced. */
   _distTint(n, top) {
     const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
     if (a == null || a > n || !this._engine) return null;
+    if (this._candleMode === 'dpinch') return this._pinchTint(a, top);
     if (['danchor', 'dhist', 'dpoc', 'dpicks'].includes(this._candleMode)) {
       const P = this._pocFanCache;
       if (P?.a !== a || P.bars !== this._engine._bars || P.engine !== this._engine) this._pocFanCache = new PocFan(this._engine, a);

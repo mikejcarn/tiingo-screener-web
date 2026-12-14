@@ -586,6 +586,8 @@ function _wireControls() {
     if (!e.shiftKey && chart.cycleAnchorColorAt(cx, cy)) return;
     // Then, plain only: the Shift+N key-candle step — its fans on / off.
     if (!e.shiftKey && chart.togglePocPickFansAt(cx, cy)) return;
+    if (!e.shiftKey && chart.toggleClusterLinesAt(cx, cy)) return;   // Shift+A members ↔ every aVWAP
+    if (!e.shiftKey && chart.toggleZoneTapeAt(cx, cy)) return;       // Shift+D tape: purple / orange ↔ teal / red
     if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
     if (!chart.toggleProfileAt(cx, cy, e.shiftKey) && !e.shiftKey) chart.toggleFanSrAt(cx, cy);
   });
@@ -731,7 +733,47 @@ function _wireKeys() {
     // pinch is on the easier key.)
     if (e.key === 'H' && !ctrl && !e.altKey) {
       e.preventDefault();
-      if (_lastChartX != null) chart.togglePinchAtX(_lastChartX);
+      if (_lastChartX == null) return;
+      if (_rangeStartIdx != null) {
+        // ',' then Shift+H: the pinch over the marked window (anchored on its
+        // first candle, everything stopping at its end).
+        chart.setPinchRangeAtX(_rangeStartIdx, _lastChartX, _lastChartY);
+        _rangeStartIdx = null;
+        chartEl.style.cursor = '';
+      } else {
+        chart.togglePinchAtX(_lastChartX, _lastChartY);   // y: the candle's high or low as the anchor
+      }
+    }
+    // Shift+A — aVWAP clusters from the candle under the mouse (',' first:
+    // over the marked window): every candle's aVWAP since, their high-density
+    // zones and the aVWAPs that make them (avwap_cluster.js); again over its
+    // anchor steps it, then removes it.
+    if (e.key === 'A' && !ctrl && !e.altKey) {
+      e.preventDefault();
+      if (_lastChartX == null) return;
+      if (_rangeStartIdx != null) {
+        chart.setClusterRangeAtX(_rangeStartIdx, _lastChartX);
+        _rangeStartIdx = null;
+        chartEl.style.cursor = '';
+      } else {
+        chart.toggleClusterAtX(_lastChartX);
+      }
+    }
+    // Shift+D — aVWAP density zone maps from the candle under the mouse
+    // (',' first: over the marked window): zone tape → persistence →
+    // size vs count → confluence with the volume profile (avwap_zones.js);
+    // again over its anchor steps it, then removes it. (Shift+D deletes a
+    // config on the other pages; on the chart it's only this.)
+    if (e.key === 'D' && !ctrl && !e.altKey) {
+      e.preventDefault();
+      if (_lastChartX == null) return;
+      if (_rangeStartIdx != null) {
+        chart.setZoneMapRangeAtX(_rangeStartIdx, _lastChartX);
+        _rangeStartIdx = null;
+        chartEl.style.cursor = '';
+      } else {
+        chart.toggleZoneMapAtX(_lastChartX);
+      }
     }
     // Shift+V — same toggle as the Volume row in the show/hide panel.
     if (e.key === 'V' && !ctrl && !e.altKey) {
