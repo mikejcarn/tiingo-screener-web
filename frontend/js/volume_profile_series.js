@@ -311,7 +311,7 @@ export class VolumeProfileRenderer {
           const h  = Math.max(bottom - top, vr);
           const hx = Math.max(0, intensityOf(v, i, false) - 0.5) * 2 * maxWidth;
           const lx = Math.max(0, intensityOf(v, i, true)  - 0.5) * 2 * maxWidth;
-          if (lx > 0) { ctx.fillStyle = lvnFill; ctx.fillRect(x0, top, lx, h); }
+          if (lx > 0 && !dualHideLvn) { ctx.fillStyle = lvnFill; ctx.fillRect(x0, top, lx, h); }   // dualHideLvn: the mounds only
           if (hx > 0) { ctx.fillStyle = hvnFill; ctx.fillRect(x0, top, hx, h); }
         }, true);
       } else {

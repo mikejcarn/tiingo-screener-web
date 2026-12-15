@@ -9,7 +9,8 @@
  * side of the '<' profile's purple / orange, applied to aVWAP density).
  *
  * Steps (chart.js toggleZoneMapAtX, the entry's step; press order: 'size'
- *  (opening on its ratio over-time map, then the difference map), 'tape', 'persist', 'confl'):
+ *  (opening on its ratio over-time map, then the difference map), 'tape'
+ *  (clicks: direction, then 'persist'), 'confl'):
  *  'tape'     the zone tape: one column per candle, its distribution as of
  *             that candle (nothing after it) as purple / orange — orange as
  *             far as a level is above half the densest, indigo as far as it's
@@ -30,14 +31,15 @@
  *  'size'     size vs count, as of the current bar: the volume-weighted
  *             distribution (each aVWAP counted by the volume traded since its
  *             candle) minus the equal-weight one (each aVWAP once), both as
- *             shares — a diverging histogram right of the current candle:
- *             gold to the right where the heavy-volume aVWAPs bunch more than
- *             the count says (size), blue to the left where many aVWAPs sit
+ *             shares — a one-sided histogram right of the current candle:
+ *             gold where the heavy-volume aVWAPs bunch more than
+ *             the count says (size), blue where many aVWAPs sit
  *             but carry little volume (count). Their two peaks as lines across
  *             the span: gold (by size) and blue (by count).
  *             Clicks on its histogram step its view: 'diff' (the above) →
- *             'both' (the two distributions themselves on one scale — count
- *             a blue fill, size a gold outline) → 'map' (over time: each
+ *             'both' (the two distributions themselves on one scale —
+ *             magenta where they overlap, blue where count reaches
+ *             further, gold where size does) → 'map' (over time: each
  *             candle's size − count as of it, a column each, gold / blue,
  *             with today's difference beside) → 'rmap' (the ratio below
  *             over time, the same way: gold heavier, blue lighter, stronger
@@ -50,9 +52,18 @@
  *             aVWAP zones (above half the densest) and the volume profile's
  *             mounds over the same span (above half its POC's volume) as two
  *             thin strips right of the current candle, and as bands across
- *             the span: amber where both agree (a zone validated by volume
- *             and by cost basis), faint blue for aVWAP-only zones, faint grey
- *             for volume-only mounds.
+ *             the span: magenta where both agree (a zone validated by volume
+ *             and by cost basis), faint off-white for aVWAP-only zones,
+ *             faint orange for volume-only mounds (orange as the VP's). A click on
+ *             a band or the strips: the liquidity vs volume view — inside
+ *             each aVWAP zone every level in the '<' liquidity vs volume
+ *             class colors (yellow liquidity, grey volume, orange both), the
+ *             zones as an off-white strip and that profile beside it; click
+ *             again for the LVN view — the aVWAP zones off-white, the volume
+ *             profile's low-volume nodes (gaps between two mounds) indigo,
+ *             and cyan where a zone sits in one (cost bases clustered where
+ *             little traded), as bands and three strips; click again to go
+ *             back.
  * A further press removes it.
  */
 import { fanDensity } from './avwap_density.js';
@@ -76,6 +87,11 @@ const ZM_MIN_TRACK   = 3;             // persist: tracks shorter than this are l
 const ZM_LINE_W      = [1, 3.5];      // persist: thickness new → old
 const ZM_SIZE_RGB    = '255,214,0';   // size: by volume (gold)…
 const ZM_COUNT_RGB   = '90,170,255';  // …by count (blue)
+const ZM_BOTH_OVERLAP_RGB = '215,140,215';   // size, both shapes: where count and size overlap (mild magenta, solid against the fainter blue / gold)…
+const ZM_BOTH_COUNT_RGB   = '90,170,255';    // …count's excess (blue, as ZM_COUNT_RGB)…
+const ZM_BOTH_SIZE_RGB    = '255,214,0';     // …size's excess (gold, as ZM_SIZE_RGB)…
+const ZM_BOTH_ALPHA       = [0.75, 0.4, 0.4];   // …[overlap, count, size]
+const ZM_TIP_LONG_MS = 3500;          // the both-shapes view's tooltip delay
 const ZM_SMAP_STEPS  = 6;             // size, over-time view: |difference| in this many steps…
 const ZM_SMAP_MIN    = 0.08;          // …levels under this share of the column's largest left out…
 const ZM_SMAP_ALPHA  = [0.08, 0.6];   // …opacity weak → strongest
@@ -85,9 +101,13 @@ const ZM_RATIO_MIN   = 0.05;          // …levels under this share of the most 
 const ZM_HIST_GAP    = 6;
 const ZM_HIST_W      = 140;
 const ZM_VP_BINS     = 120;           // confl: the volume profile's levels
-const ZM_BOTH_RGB    = '255,176,0';   // confl: both (amber)…
+const ZM_BOTH_RGB    = '215,140,215'; // confl: both (magenta — as the size step's overlap)…
 const ZM_BAND_ALPHA  = [0.22, 0.08, 0.08];   // …[both, aVWAP-only, volume-only]
-const ZM_VOLONLY_RGB = '170,170,170';
+const ZM_VOLONLY_RGB = '255,127,0';   // confl: volume mounds orange (as the VP's)…
+const ZM_AVONLY_RGB  = '236,232,222'; // …aVWAP zones off-white
+const ZM_AVLVN_RGB   = '0,229,255';   // confl, LVN view: an aVWAP zone inside a low-volume node (cyan)…
+const ZM_LVN_ALPHA   = [0.24, 0.1];   // …band strength [zone in LVN, LVN]
+const ZM_LDIV_ALPHA  = [0.22, 0.1];  // confl, liquidity vs volume view: band strength [yellow / orange, grey]
 const ZM_STRIP_W     = 8;
 const ZM_LABEL       = 'rgba(220,220,220,0.85)';
 const ATR_N          = 14;
@@ -149,6 +169,40 @@ export class ZoneMapPrimitive {
     if (!R) return null;
     const p = this._series.coordinateToPrice(y);
     return p != null && p >= R.lo + R.b0 * R.step && p <= R.lo + (R.b1 + 1) * R.step ? G.id : null;
+  }
+
+  /** A hover tooltip for the size step's histogram at chart-local (x, y):
+   * what the view shows, and its reading at the level under the mouse —
+   * or null if not over one. */
+  tooltipAt(x, y) {
+    const g = (this._clickGeo ?? []).find(g => g.size && x >= g.x0 - 4 && x <= g.x1 + 4 && y >= g.y0 && y <= g.y1);
+    if (!g || !this._series) return null;
+    const { D, view } = g.size, p = this._series.coordinateToPrice(y);
+    const b = p == null ? -1 : Math.floor((p - D.lo) / D.step);
+    const pct = v => `${(v * 100).toFixed(1)}%`;
+    let here = '';
+    if (b >= 0 && b < D.ce.length && (D.ce[b] > 0 || D.cv[b] > 0)) {
+      const c = D.ce[b], v = D.cv[b];
+      const share = `${pct(c)} of the aVWAPs, ${pct(v)} of the shares`;
+      if (view === 'ratio' || view === 'rmap') {
+        const r = c > 0 ? v / c : Infinity;
+        here = `${p.toFixed(2)}: ${Number.isFinite(r) ? r.toFixed(2) + '×' : '—'} — ` +
+          (r > 1 ? 'heavier than average (older money)' : r < 1 ? 'lighter than average (newer crowd)' : 'average') + ` · ${share}`;
+      } else {
+        const d = v - c;
+        here = `${p.toFixed(2)}: ${d >= 0 ? '+' : '−'}${(Math.abs(d) * 100).toFixed(2)} pts — ` +
+          (d > 0 ? 'more shares than aVWAPs (heavy)' : d < 0 ? 'more aVWAPs than shares (light)' : 'even') + ` · ${share}`;
+      }
+    }
+    const what = {
+      rmap: 'Ratio map — size ÷ count as of each candle: gold where the aVWAPs at a price were heavier than average, blue lighter.',
+      map: 'Difference map — size − count as of each candle: gold where the shares bunched more than the aVWAPs, blue the reverse.',
+      diff: 'Difference — size share − count share today: gold heavy money, blue the light crowd, weighted by how crowded.',
+      both: 'Both shapes — count (every aVWAP once) and size (each aVWAP by the volume since its candle), on one scale: magenta where they overlap, blue where count reaches further (more aVWAPs than shares: a light crowd), gold where size does (more shares than aVWAPs: heavy money).',
+      ratio: 'Imbalance — size ÷ count today: how heavy the aVWAPs at each price are against the average, regardless of crowding.',
+    }[view] ?? '';
+    // The both-shapes view waits longer (ZM_TIP_LONG_MS) — it's read by eye first.
+    return { text: [what, here, 'Click to change view.'].filter(Boolean).join('\n'), ms: view === 'both' ? ZM_TIP_LONG_MS : null };
   }
 
   _draw(target) {
@@ -247,6 +301,8 @@ export class ZoneMapPrimitive {
   }
 
   _drawPersist(target, e, Z) {
+    // A tape click view: the tape's columns stay the click target (hitTest).
+    this._tapeGeo = { id: Z.id, a: Z.a, top: Z.top, rows: this._rows(e, Z.a, Z.top) };
     const tracks = this._tracks(e, Z), ts = this._chart.timeScale(), yOf = p => this._series.priceToCoordinate(p);
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
@@ -290,11 +346,12 @@ export class ZoneMapPrimitive {
     if (xr == null) return;
     const xs = xr + ZM_HIST_GAP + ts.options().barSpacing;
     const W = Math.max(24, Math.min(ZM_HIST_W, ts.width() - xs - 40));
-    const xc = xs + W / 2;   // the difference view's centre line
+    // The difference / ratio histograms: one-sided from xs, the color alone
+    // telling gold (heavier) from blue (lighter) — a level is only ever one.
     const view = Z.sizeView ?? 'rmap';   // opens on the ratio over-time map
     // For hitTest (a click steps the view): the histogram's box, drawn or not.
     const yT = yOf(D.lo + D.diff.length * D.step), yB = yOf(D.lo);
-    if (yT != null && yB != null) this._clickGeo.push({ id: Z.id, x0: xs, x1: xs + W, y0: Math.min(yT, yB), y1: Math.max(yT, yB) });
+    if (yT != null && yB != null) this._clickGeo.push({ id: Z.id, x0: xs, x1: xs + W, y0: Math.min(yT, yB), y1: Math.max(yT, yB), size: { D, view } });
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
       const row = b => {
@@ -304,52 +361,39 @@ export class ZoneMapPrimitive {
         return [a, Math.max(a + 1, Math.round(yb))];
       };
       if (view === 'diff') {
-        // Size minus count: gold right where the shares bunch more than the
-        // aVWAPs do, blue left where the aVWAPs bunch more than the shares.
+        // Size minus count: gold where the shares bunch more than the
+        // aVWAPs do, blue where the aVWAPs bunch more than the shares.
         for (let b = 0; b < D.diff.length; b++) {
           const r = D.diff[b] / D.m;
           if (Math.abs(r) < 0.02) continue;
           const R = row(b);
           if (!R) continue;
-          const len = Math.abs(r) * W / 2;
+          const len = Math.abs(r) * W;
           ctx.fillStyle = `rgba(${r > 0 ? ZM_SIZE_RGB : ZM_COUNT_RGB},${(0.25 + 0.6 * Math.abs(r)).toFixed(3)})`;
-          ctx.fillRect(r > 0 ? xc : xc - len, R[0], len, R[1] - R[0]);
+          ctx.fillRect(xs, R[0], len, R[1] - R[0]);
         }
-        ctx.fillStyle = 'rgba(200,200,200,0.35)';
-        if (yT != null && yB != null) ctx.fillRect(Math.round(xc), yT, 1, yB - yT);
       } else if (view === 'both') {
-        // The two distributions themselves, one scale: count a blue fill,
-        // size a gold outline over it.
+        // The two distributions themselves, one scale, both bars from xs:
+        // where they overlap (the shorter one's length) magenta; the longer
+        // one's excess blue if it's count, gold if it's size.
         for (let b = 0; b < D.ce.length; b++) {
+          const lc = D.ce[b] / D.mx * W, lv = D.cv[b] / D.mx * W;
+          if (Math.max(lc, lv) < 0.5) continue;
           const R = row(b);
-          if (!R || !(D.ce[b] / D.mx >= 0.005)) continue;
-          ctx.fillStyle = `rgba(${ZM_COUNT_RGB},0.4)`;
-          ctx.fillRect(xs, R[0], D.ce[b] / D.mx * W, R[1] - R[0]);
-        }
-        ctx.strokeStyle = `rgba(${ZM_SIZE_RGB},0.95)`;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        let started = false;
-        for (let b = 0; b < D.cv.length; b++) {
-          const ym = yOf(D.lo + (b + 0.5) * D.step);
-          if (ym == null) continue;
-          const x = xs + D.cv[b] / D.mx * W;
-          if (started) ctx.lineTo(x, ym); else { ctx.moveTo(x, ym); started = true; }
-        }
-        ctx.stroke();
-        ctx.font = '10px sans-serif'; ctx.textBaseline = 'bottom';
-        if (yT != null) {
-          ctx.fillStyle = `rgba(${ZM_COUNT_RGB},0.95)`; ctx.fillText('count (fill)', xs, Math.min(yT, yB) - 14);
-          ctx.fillStyle = `rgba(${ZM_SIZE_RGB},0.95)`; ctx.fillText('size (outline)', xs, Math.min(yT, yB) - 3);
+          if (!R) continue;
+          const lo = Math.min(lc, lv), h = R[1] - R[0];
+          if (lo > 0) { ctx.fillStyle = `rgba(${ZM_BOTH_OVERLAP_RGB},${ZM_BOTH_ALPHA[0]})`; ctx.fillRect(xs, R[0], lo, h); }
+          if (lc > lv) { ctx.fillStyle = `rgba(${ZM_BOTH_COUNT_RGB},${ZM_BOTH_ALPHA[1]})`; ctx.fillRect(xs + lo, R[0], lc - lo, h); }
+          else if (lv > lc) { ctx.fillStyle = `rgba(${ZM_BOTH_SIZE_RGB},${ZM_BOTH_ALPHA[2]})`; ctx.fillRect(xs + lo, R[0], lv - lo, h); }
         }
       } else if (view === 'ratio' || view === 'rmap') {
         if (view === 'rmap') this._drawSizeMap(ctx, e, Z, true);   // the ratio over time, today's ratio beside
         // The imbalance alone: size share ÷ count share at each price — the
         // average weight of the aVWAPs there against the average overall
         // (the difference is count share × (this − 1): this without the
-        // crowding). Log scale around a centre line: gold right where the
+        // crowding). Log scale, one-sided: gold where the
         // aVWAPs are heavier than average (older, more volume behind them),
-        // blue left where lighter (newer); full at ZM_RATIO_FULL× either way.
+        // blue where lighter (newer); full at ZM_RATIO_FULL× either way.
         // Opacity by the count share, so thin levels fade; levels under
         // ZM_RATIO_MIN of the most crowded left out (their ratio is noise).
         let cmax = 0;
@@ -360,17 +404,10 @@ export class ZoneMapPrimitive {
           if (!(k >= ZM_RATIO_MIN)) continue;
           const R = row(b);
           if (!R) continue;
-          const r = Math.max(-1, Math.min(1, Math.log(D.cv[b] / D.ce[b]) / full)), len = Math.abs(r) * W / 2;
+          const r = Math.max(-1, Math.min(1, Math.log(D.cv[b] / D.ce[b]) / full)), len = Math.abs(r) * W;
           if (len < 0.5) continue;
           ctx.fillStyle = `rgba(${r > 0 ? ZM_SIZE_RGB : ZM_COUNT_RGB},${(0.2 + 0.7 * Math.sqrt(k)).toFixed(3)})`;
-          ctx.fillRect(r > 0 ? xc : xc - len, R[0], len, R[1] - R[0]);
-        }
-        ctx.fillStyle = 'rgba(200,200,200,0.35)';
-        if (yT != null && yB != null) ctx.fillRect(Math.round(xc), yT, 1, yB - yT);
-        ctx.font = '10px sans-serif'; ctx.textBaseline = 'bottom';
-        if (yT != null) {
-          ctx.fillStyle = `rgba(${ZM_COUNT_RGB},0.95)`; ctx.fillText('lighter', xs, Math.min(yT, yB) - 3);
-          ctx.fillStyle = `rgba(${ZM_SIZE_RGB},0.95)`; ctx.fillText('heavier', xc + 4, Math.min(yT, yB) - 3);
+          ctx.fillRect(xs, R[0], len, R[1] - R[0]);
         }
       } else {
         // Over time: every candle's size − count as of that candle, a column
@@ -381,22 +418,10 @@ export class ZoneMapPrimitive {
           if (Math.abs(r) < 0.02) continue;
           const R = row(b);
           if (!R) continue;
-          const len = Math.abs(r) * W / 2;
+          const len = Math.abs(r) * W;
           ctx.fillStyle = `rgba(${r > 0 ? ZM_SIZE_RGB : ZM_COUNT_RGB},${(0.25 + 0.6 * Math.abs(r)).toFixed(3)})`;
-          ctx.fillRect(r > 0 ? xc : xc - len, R[0], len, R[1] - R[0]);
+          ctx.fillRect(xs, R[0], len, R[1] - R[0]);
         }
-        ctx.fillStyle = 'rgba(200,200,200,0.35)';
-        if (yT != null && yB != null) ctx.fillRect(Math.round(xc), yT, 1, yB - yT);
-      }
-      // The two peaks: by size (gold) and by count (blue).
-      ctx.lineWidth = 1.5;
-      for (const [p, rgb, lab] of [[D.pv, ZM_SIZE_RGB, 'size'], [D.pe, ZM_COUNT_RGB, 'count']]) {
-        const y = yOf(p);
-        if (y == null) continue;
-        ctx.strokeStyle = `rgba(${rgb},0.9)`;
-        ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(xr, y); ctx.stroke();
-        ctx.font = '10px sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = `rgba(${rgb},0.9)`;
-        ctx.fillText(lab, xs + W + 4, y);
       }
       ctx.restore();
     });
@@ -496,34 +521,78 @@ export class ZoneMapPrimitive {
       // Both: the overlaps of the two sets of intervals.
       const both = [];
       for (const [a0, a1] of av) for (const [v0, v1] of vp) { const lo = Math.max(a0, v0), hi = Math.min(a1, v1); if (hi > lo) both.push([lo, hi]); }
-      return { av, vp, both };
+      // The liquidity vs volume profile on the same span (the click view).
+      const L = e.liqVolProfile?.(Z.a, Z.top, ZM_VP_BINS) ?? null;
+      // LVNs: the gaps between two volume mounds (not the tails outside
+      // them) — the levels price crossed quickly between two traded areas —
+      // and the aVWAP zones' overlaps with them (the click view 'lvn').
+      const lvn = [];
+      for (let k = 1; k < vp.length; k++) if (vp[k][0] > vp[k - 1][1]) lvn.push([vp[k - 1][1], vp[k][0]]);
+      const avLvn = [];
+      for (const [a0, a1] of av) for (const [g0, g1] of lvn) { const lo = Math.max(a0, g0), hi = Math.min(a1, g1); if (hi > lo) avLvn.push([lo, hi]); }
+      return { av, vp, both, L, lvn, avLvn };
     });
     if (!D) return;
     const ts = this._chart.timeScale(), yOf = p => this._series.priceToCoordinate(p);
     const x0 = Math.max(0, ts.logicalToCoordinate(Z.a) ?? 0), xr = ts.logicalToCoordinate(Z.top);
     if (xr == null) return;
+    const xs = xr + ZM_HIST_GAP + ts.options().barSpacing;
+    const ldiv = Z.conflView === 'ldiv' && D.L, lvnView = Z.conflView === 'lvn';
+    let ctx_ = null;
     const band = ([lo, hi], rgb, al, xa, xb) => {
       const ya = yOf(hi), yb = yOf(lo);
       if (ya == null || yb == null) return;
       ctx_.fillStyle = `rgba(${rgb},${al})`;
       ctx_.fillRect(xa, ya, xb - xa, Math.max(1, yb - ya));
     };
-    let ctx_ = null;
+    // For hitTest (a click swaps the views): each band across the span, and the strips / histogram.
+    const rect = ([lo, hi], xa, xb) => {
+      const ya = yOf(hi), yb = yOf(lo);
+      if (ya != null && yb != null) this._clickGeo.push({ id: Z.id, x0: xa, x1: xb, y0: Math.min(ya, yb), y1: Math.max(ya, yb) });
+    };
+    const sides = ldiv ? D.av : lvnView ? [...D.av, ...D.lvn] : [...D.av, ...D.vp];
+    for (const I of sides) rect(I, x0, xr);
+    if (sides.length) rect([Math.min(...sides.map(I => I[0])), Math.max(...sides.map(I => I[1]))], xs, xs + (ldiv ? ZM_STRIP_W + 3 + ZM_HIST_W : 3 * ZM_STRIP_W + 6));
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx_ = ctx;
       ctx.save();
-      for (const I of D.av) band(I, ZM_COUNT_RGB, ZM_BAND_ALPHA[1], x0, xr);
-      for (const I of D.vp) band(I, ZM_VOLONLY_RGB, ZM_BAND_ALPHA[2], x0, xr);
-      for (const I of D.both) band(I, ZM_BOTH_RGB, ZM_BAND_ALPHA[0], x0, xr);
-      // The two strips right of the current candle: aVWAP zones, volume mounds, then both.
-      const xs = xr + ZM_HIST_GAP + ts.options().barSpacing;
-      for (const I of D.av) band(I, ZM_COUNT_RGB, 0.85, xs, xs + ZM_STRIP_W);
-      for (const I of D.vp) band(I, ZM_VOLONLY_RGB, 0.85, xs + ZM_STRIP_W + 3, xs + 2 * ZM_STRIP_W + 3);
-      for (const I of D.both) band(I, ZM_BOTH_RGB, 1, xs + 2 * ZM_STRIP_W + 6, xs + 3 * ZM_STRIP_W + 6);
-      ctx.font = '9px sans-serif'; ctx.textBaseline = 'bottom'; ctx.fillStyle = ZM_LABEL;
-      const yTop = Math.min(...[...D.av, ...D.vp].map(([, hi]) => yOf(hi) ?? Infinity));
-      if (Number.isFinite(yTop)) ctx.fillText('avwap · vol · both', xs, yTop - 3);
+      if (lvnView) {
+        // aVWAP zones over low-volume nodes: the zones off-white, the LVNs
+        // (gaps between two volume mounds) indigo as in purple / orange,
+        // and where a zone sits in an LVN cyan — cost bases clustered where
+        // little traded. Strips: aVWAP zones, LVNs, both.
+        for (const I of D.av) band(I, ZM_AVONLY_RGB, ZM_BAND_ALPHA[1], x0, xr);
+        for (const I of D.lvn) band(I, ZM_INDIGO, ZM_LVN_ALPHA[1], x0, xr);
+        for (const I of D.avLvn) band(I, ZM_AVLVN_RGB, ZM_LVN_ALPHA[0], x0, xr);
+        for (const I of D.av) band(I, ZM_AVONLY_RGB, 0.85, xs, xs + ZM_STRIP_W);
+        for (const I of D.lvn) band(I, ZM_INDIGO, 0.85, xs + ZM_STRIP_W + 3, xs + 2 * ZM_STRIP_W + 3);
+        for (const I of D.avLvn) band(I, ZM_AVLVN_RGB, 1, xs + 2 * ZM_STRIP_W + 6, xs + 3 * ZM_STRIP_W + 6);
+      } else if (!ldiv) {
+        // aVWAP zones off-white, volume mounds orange (as the VP's mounds), both magenta.
+        for (const I of D.av) band(I, ZM_AVONLY_RGB, ZM_BAND_ALPHA[1], x0, xr);
+        for (const I of D.vp) band(I, ZM_VOLONLY_RGB, ZM_BAND_ALPHA[2], x0, xr);
+        for (const I of D.both) band(I, ZM_BOTH_RGB, ZM_BAND_ALPHA[0], x0, xr);
+        // The strips right of the current candle: aVWAP zones, volume mounds, then both.
+        for (const I of D.av) band(I, ZM_AVONLY_RGB, 0.85, xs, xs + ZM_STRIP_W);
+        for (const I of D.vp) band(I, ZM_VOLONLY_RGB, 0.85, xs + ZM_STRIP_W + 3, xs + 2 * ZM_STRIP_W + 3);
+        for (const I of D.both) band(I, ZM_BOTH_RGB, 1, xs + 2 * ZM_STRIP_W + 6, xs + 3 * ZM_STRIP_W + 6);
+      } else {
+        // Liquidity vs volume: inside each aVWAP zone, every level in its
+        // class color (yellow liquidity, grey volume, orange both) across the
+        // span; right of the current candle, the aVWAP zones as an off-white
+        // strip and the liquidity vs volume profile beside it.
+        const L = D.L, inAv = p => D.av.some(([lo, hi]) => p >= lo && p < hi);
+        for (let b = 0; b < L.cls.length; b++) {
+          const c = L.cls[b];
+          if (!c) continue;
+          const lo = L.priceMin + b * L.binSize, hi = lo + L.binSize, rgb = L.rgb[c];
+          if (inAv((lo + hi) / 2)) band([lo, hi], rgb, c === 2 ? ZM_LDIV_ALPHA[1] : ZM_LDIV_ALPHA[0], x0, xr);
+          if (L.max > 0) band([lo, hi], rgb, c === 2 ? 0.35 : 0.6, xs + ZM_STRIP_W + 3, xs + ZM_STRIP_W + 3 + Math.abs(L.D[b]) / L.max * ZM_HIST_W);
+        }
+        for (const I of D.av) band(I, ZM_AVONLY_RGB, 0.85, xs, xs + ZM_STRIP_W);
+      }
       ctx.restore();
     });
   }
+
 }

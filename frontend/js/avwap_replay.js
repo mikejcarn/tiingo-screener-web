@@ -2834,7 +2834,7 @@ export class DynamicVWAPEngine {
       const x1 = ts.logicalToCoordinate(b.to) ?? ts.width();
       if (x > x1 + P) return;
       // The POC line, where drawn: '<' normal, and a 'both' heatmap clicked to orange only.
-      const pocDrawn = b.poc != null && (!entry.heat || (b.both && entry.lvnHidden));
+      const pocDrawn = b.poc != null && (entry.heat ? b.both && entry.lvnHidden : !b.both);
       const yPoc = pocDrawn ? entry.profile.priceToCoordinate(b.poc) : null;
       let lineDist = yPoc == null ? Infinity : Math.abs(y - yPoc);
       // Lines only (third '<' view): the value-area lines count as well, and
@@ -4127,8 +4127,9 @@ export class DynamicVWAPEngine {
         // '<' third click: the value area and POC lines alone, no histogram.
         else if (entry.vaView === 2) payload.showHistogram = false;
       }
-    } else if (entry.vpMode === VP_MODE_BOTH && asHeat) {
-      // Ctrl+, 'both': clicked, only the orange levels (see SIGPROF_POC_ALPHA's note).
+    } else if (entry.vpMode === VP_MODE_BOTH) {
+      // 'both' (bars or the Ctrl+, heatmap): clicked, only the orange levels
+      // — the mounds, the indigo side hidden (see SIGPROF_POC_ALPHA's note).
       pv = this._vpPocValueArea(lo, bs, bins, MANUAL_VP_VALUE_AREA_PCT);
       if (entry.lvnHidden) payload.dualHideLvn = true;
     }
@@ -4314,7 +4315,7 @@ export class DynamicVWAPEngine {
         if (entry.vpMode === VP_MODE_NORMAL) {
           entry._vpHit = { lo, bs, bins, max, poc: pv.poc, from: anchorIdx, to: toIdx,
                            vaLo: Math.round((pv.val - lo) / bs), vaHi: Math.round((pv.vah - lo) / bs) - 1 };
-        } else if (entry.vpMode === VP_MODE_BOTH && entry.heat) {
+        } else if (entry.vpMode === VP_MODE_BOTH) {
           entry._vpHit = { lo, bs, bins, max, poc: pv.poc, from: anchorIdx, to: toIdx, both: true };
         }
         entry._vpSpan = { lo, bs, bins, max, from: anchorIdx, to: toIdx };   // Shift+click, any mode
@@ -4396,17 +4397,23 @@ export class DynamicVWAPEngine {
   }
 
   /** A repeat '<' / 'M' over a profile's anchor (or a ranged one's end):
-   * advance it to its next display mode (normal → LVN → both → line-only → wick map → rejection vs acceptance → liquidity → liquidity vs volume);
+   * advance it to its next display mode (normal → LVN → both → line-only → wick map → rejection vs acceptance → liquidity → liquidity vs volume;
+   * the plain '<' profile skips LVN and line-only);
    * false past the last (the caller removes it). Its aVWAP and other-side lines are recoded to match on render. */
   _cycleProfileMode(entry) {
     // '<' (profile alone) skips connected — that mode is lines only.
     // Liquidity and liquidity vs volume are profile-only — Shift+M's
     // lines end after rejection.
     let next = entry.vpMode + 1;
+    // The plain '<' profile skips LVN (the indigo side alone); its 'both'
+    // opens purple / orange, a click hiding the indigo side (lvnHidden).
+    const plain = !entry.lines && !entry.heat;
+    if (plain && next === VP_MODE_LVN) next++;
     if (!entry.lines && next === VP_MODE_CONNECT) next++;
     if (entry.lines && next >= VP_MODE_LIQ) return false;
     if (next >= VP_MODE_COUNT) return false;
     entry.vpMode = next;
+    if (plain && next === VP_MODE_BOTH) entry.lvnHidden = false;
     this._renderManualEntry(entry.anchorIdx, entry);
     return true;
   }

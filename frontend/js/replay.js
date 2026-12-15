@@ -373,12 +373,47 @@ function _wireControls() {
   // explore the $ / % change live; click again, or press Alt+Space again,
   // to dismiss it.
 
+  // A delayed hover tooltip (HOVER_TIP_MS still over it) for views that
+  // offer one — the Shift+D size step's histogram (chart.zoneMapTooltipAt).
+  const HOVER_TIP_MS = 1500;
+  let _tipEl = null, _tipTimer = null, _tipPos = null;
+  const hideTip = () => {
+    clearTimeout(_tipTimer); _tipTimer = null;
+    if (_tipEl) _tipEl.style.display = 'none';
+  };
+  const showTip = () => {
+    if (!_tipPos) return;
+    const rect = chartEl.getBoundingClientRect();
+    const text = chart?.zoneMapTooltipAt?.(_tipPos.x - rect.left, _tipPos.y - rect.top)?.text;
+    if (!text) return;
+    if (!_tipEl) {
+      _tipEl = document.createElement('div');
+      Object.assign(_tipEl.style, {
+        position: 'fixed', zIndex: 1000, maxWidth: '340px', padding: '6px 8px', pointerEvents: 'none',
+        background: 'rgba(20,22,28,0.94)', color: '#ddd', border: '1px solid rgba(255,255,255,0.15)',
+        borderRadius: '4px', font: '11px/1.4 sans-serif', whiteSpace: 'pre-line',
+      });
+      document.body.appendChild(_tipEl);
+    }
+    _tipEl.textContent = text;
+    _tipEl.style.display = 'block';
+    const w = _tipEl.offsetWidth, h = _tipEl.offsetHeight;
+    _tipEl.style.left = `${Math.max(4, Math.min(_tipPos.x + 14, window.innerWidth - w - 4))}px`;
+    _tipEl.style.top = `${Math.max(4, Math.min(_tipPos.y + 14, window.innerHeight - h - 4))}px`;
+  };
+
   chartEl.addEventListener('mousemove', (e) => {
     const rect = chartEl.getBoundingClientRect();
     _lastChartX = e.clientX - rect.left;
     _lastChartY = e.clientY - rect.top;
+    // Any move hides the tooltip and restarts its wait.
+    hideTip();
+    _tipPos = { x: e.clientX, y: e.clientY };
+    const tip = chart?.zoneMapTooltipAt?.(_lastChartX, _lastChartY);
+    if (tip) _tipTimer = setTimeout(showTip, tip.ms ?? HOVER_TIP_MS);
   });
-  chartEl.addEventListener('mouseleave', () => { _lastChartX = null; _lastChartY = null; });
+  chartEl.addEventListener('mouseleave', () => { _lastChartX = null; _lastChartY = null; _tipPos = null; hideTip(); });
+  chartEl.addEventListener('mousedown', hideTip);
 
   // Toggles the live measurement: starts it locked at (x, y) if idle, clears it
   // if already active — shared by Alt+Click (event coords) and Alt+Space (last
@@ -587,6 +622,8 @@ function _wireControls() {
     // Then, plain only: the Shift+N key-candle step — its fans on / off.
     if (!e.shiftKey && chart.togglePocPickFansAt(cx, cy)) return;
     if (!e.shiftKey && chart.toggleClusterLinesAt(cx, cy)) return;   // Shift+A members ↔ every aVWAP
+    if (e.shiftKey && chart.toggleClusterProfileAt(cx, cy)) return;  // Shift+A liquidity vs volume fan: profile ↔ aVWAPs only
+    if (e.shiftKey && chart.widenPinchZoneAt(cx, cy)) return;        // Shift+H pinch: density POC zones wider, their aVWAPs drawn (3 steps → back)
     if (!e.shiftKey && chart.toggleZoneTapeAt(cx, cy)) return;       // Shift+D tape: purple / orange ↔ teal / red
     if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
     if (!chart.toggleProfileAt(cx, cy, e.shiftKey) && !e.shiftKey) chart.toggleFanSrAt(cx, cy);

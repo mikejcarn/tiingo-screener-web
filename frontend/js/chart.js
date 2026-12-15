@@ -272,13 +272,16 @@ const C_UP_DOWN_PICK    = { max: 'rgba(239,83,80,1)', min: 'rgba(38,166,154,1)' 
 const C_PINCH_CANDLE = { hi: 'rgba(255,0,255,1)', lo: 'rgba(57,255,20,1)' };   // Alt+H pinch's live extremes: magenta top, neon bottom   // Shift+H pinch's live extremes: magenta top, neon bottom
 const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Alt+H high / low pair: red top, teal bottom
 const DENS_REANCHOR_BARS = 2;
-const AVC_STEPS = ['members', 'dual', 'va'];   // Shift+A presses over its anchor: then removed ('zones' is a click on 'members')
-const ZM_STEPS  = ['size', 'tape', 'persist', 'confl'];   // Shift+D (avwap_zones.js), likewise
+const AVC_STEPS = ['members', 'va', 'ldiv', 'curve', 'tension'];   // ('dual' out of the cycle; its code kept)   // Shift+A presses over its anchor: then removed ('zones' is a click on 'members')
+const ZM_STEPS  = ['size', 'tape', 'confl'];   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
 // Shift+H presses over a pinch's candle step its volume profile through these
 // (avwap_density.js _pinchVpBar): orange; purple / orange (the '<' profile's
 // 'both'); its orange side alone (no indigo bars); liquidity vs volume
 // (the '<' profile's 7th mode, LDIV_*). One more press removes the pinch.
 const DENS_PINCH_VP_MODES = ['vol', 'dual', 'hvn', 'ldiv'];
+// Shift+click on a pinch (widenPinchZoneAt): its density POCs widened into
+// zones this many steps (avwap_density.js DENS_ZONE_ATR), then back.
+const DENS_PINCH_ZONE_STEPS = 3;
 const DENS_SWING_ATR    = 4;     // Shift+H: a swing needs a reversal of 4 × ATR(14) to count (ZigZag; a 10-bar pivot window was too small)   // Alt+H this close to a profile's candle steps it instead of adding one
 const DIST_MODES        = ['standard', 'danchor', 'dhist', 'dpinch'];
 // 'dpinch' — the Shift+H pinch breakout read as a candle coloring: each bar
@@ -889,14 +892,15 @@ export class ChartManager {
     for (const d of this._densities ?? []) {
       if (d.zmap) {
         // Shift+D zone maps (avwap_zones.js): from its anchor to this bar, or to its window's end.
-        if (d.a <= n) this._zoneMapList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step, dirTape: !!d.dirTape, sizeView: d.sizeView });
+        if (d.a <= n) this._zoneMapList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step === 'tape' && d.tapeView === 'persist' ? 'persist' : d.step,
+          dirTape: d.tapeView === 'dir', sizeView: d.sizeView, conflView: d.conflView });   // tape clicks: purple / orange → direction → persistence
         continue;
       }
       if (d.cluster) {
         // Shift+A aVWAP clusters (avwap_cluster.js): from its anchor to this
         // bar, or to its window's end.
         if (d.a <= n) this._avClusterList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n),
-          step: d.step === 'members' && d.allLines ? 'zones' : d.step, lowRes: !!d.lowRes });   // clicks: members ↔ every aVWAP; value area full ↔ low-res
+          step: d.step === 'members' && d.allLines ? 'zones' : d.step, lowRes: !!d.lowRes, noProfile: !!d.noProfile, curveSide: d.curveSide, tenView: d.tenView });   // clicks: members ↔ every aVWAP; value area full ↔ low-res
         continue;
       }
       if (d.pinch) {
@@ -917,7 +921,7 @@ export class ChartManager {
         // pinchRecent: the more recent extreme's half (its POC line, the shorter, is dashed).
         this._fanDensList.push({ id: `${d.id}:phi`, parent: d.id, a: hi, top: pt, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.hi, noPocLine: d.view === 'avwaps', pinchFrom: hi, pinchRecent: hi > lo },
                                { id: `${d.id}:plo`, parent: d.id, a: lo, top: pt, equal: true, dir: true, view: v, rgb: DENS_PAIR_RGB.lo, noPocLine: d.view === 'avwaps', pinchFrom: lo, pinchRecent: lo > hi });
-        this._fanPinches.push({ id: d.id, a: d.a, from, top: pt, vp: d.vp ?? 'vol', lines: d.view === 'lines' || d.view === 'avwaps', anchors: d.view === 'anchors', avwaps: d.view === 'avwaps' });
+        this._fanPinches.push({ id: d.id, a: d.a, from, top: pt, vp: d.vp ?? 'vol', lines: d.view === 'lines' || d.view === 'avwaps', anchors: d.view === 'anchors', avwaps: d.view === 'avwaps', zoneStep: d.zoneStep ?? 0 });
         continue;
       }
       if (d.a > n) continue;
@@ -1428,7 +1432,7 @@ export class ChartManager {
       delete live.vp;
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
-      list.push({ id, a: i, side, pinch: true, view: 'lines' });   // opens on the strips view (the main one)
+      list.push({ id, a: i, side, pinch: true, view: 'avwaps' });   // opens on the aVWAPs view (the main one)
       this._engine?.pushUndoStep({ density: { id } });
     }
     if (this._curN >= 0) this.reveal(this._curN);
@@ -1454,7 +1458,7 @@ export class ChartManager {
       delete live.vp;
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
-      list.push({ id, a, side, end, pinch: true, view: 'lines' });
+      list.push({ id, a, side, end, pinch: true, view: 'avwaps' });
       this._engine?.pushUndoStep({ density: { id } });
     }
     if (this._curN >= 0) this.reveal(this._curN);
@@ -1462,9 +1466,20 @@ export class ChartManager {
 
   /** Shift+A over a candle: aVWAP clusters from it (avwap_cluster.js) —
    * one at a time. Again over its anchor (or a window's end, within
-   * DENS_REANCHOR_BARS) steps it 'members' → 'dual' → 'va' → removed; elsewhere
+   * DENS_REANCHOR_BARS) steps it 'members' → 'va' → 'ldiv' → 'curve' → 'tension' → removed; elsewhere
    * the one shown is redrawn from there (undo puts it back). */
   toggleClusterAtX(x) { this._toggleAnchoredAtX('cluster', AVC_STEPS, x); }
+
+  /** A Shift+click on any Shift+A step's profile / histogram: it hidden
+   * (the aVWAPs only) ↔ shown, kept across steps. True if hit. */
+  toggleClusterProfileAt(x, y) {
+    const id = this._avClusterPrim?.hitTest(x, y);
+    const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.cluster) : null;
+    if (!d) return false;
+    d.noProfile = !d.noProfile;
+    if (this._curN >= 0) this.reveal(this._curN);
+    return true;
+  }
 
   /** A click on a Shift+A view (its bands or histogram): members only ↔
    * every aVWAP with the members bright ('zones'); the value area full ↔
@@ -1472,20 +1487,27 @@ export class ChartManager {
   toggleClusterLinesAt(x, y) {
     const id = this._avClusterPrim?.hitTest(x, y);
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.cluster) : null;
-    if (!d || (d.step !== 'members' && d.step !== 'va')) return false;
-    if (d.step === 'va') d.lowRes = !d.lowRes; else d.allLines = !d.allLines;
+    if (!d || (d.step !== 'members' && d.step !== 'va' && d.step !== 'ldiv' && d.step !== 'curve' && d.step !== 'tension')) return false;
+    if (d.step === 'tension') d.tenView = { spring: 'bow', bow: 'env', env: undefined }[d.tenView ?? 'spring'];
+    else if (d.step === 'curve') d.curveSide = { both: 'up', up: 'down', down: 'per', per: undefined }[d.curveSide ?? 'both'];   // its clicks: one side at a time
+    else if (d.step !== 'members') d.lowRes = !d.lowRes; else d.allLines = !d.allLines;
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
   }
 
-  /** A click on a Shift+D view: the tape purple / orange ↔ direction (teal /
-   * red); size vs count's histogram steps difference → both distributions →
+  /** A click on a Shift+D view: the tape purple / orange → direction (teal /
+   * red) → zone persistence → purple / orange; size vs count's histogram steps difference → both distributions →
    * weighted aVWAPs. True if hit. */
+  /** Shift+D size step: its histogram's hover tooltip at (x, y) —
+   * { text, ms (its delay, or null for the default) } — or null. */
+  zoneMapTooltipAt(x, y) { return this._zoneMapPrim?.tooltipAt(x, y) ?? null; }
+
   toggleZoneTapeAt(x, y) {
     const id = this._zoneMapPrim?.hitTest(x, y);
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.zmap) : null;
-    if (!d || (d.step !== 'tape' && d.step !== 'size')) return false;
-    if (d.step === 'tape') d.dirTape = !d.dirTape;
+    if (!d || (d.step !== 'tape' && d.step !== 'size' && d.step !== 'confl')) return false;
+    if (d.step === 'confl') d.conflView = { base: 'ldiv', ldiv: 'lvn', lvn: null }[d.conflView ?? 'base'];
+    else if (d.step === 'tape') d.tapeView = { base: 'dir', dir: 'persist', persist: 'base' }[d.tapeView ?? 'base'];
     else d.sizeView = { rmap: 'map', map: 'diff', diff: 'both', both: 'ratio', ratio: 'rmap' }[d.sizeView ?? 'rmap'];
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
@@ -1512,7 +1534,7 @@ export class ChartManager {
     } else if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a: i, step: steps[0] });
-      delete live.end; delete live.allLines; delete live.dirTape; delete live.sizeView;   // a fresh start: no window, no click view
+      delete live.end; delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.conflView;   // a fresh start: no window, no click view
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a: i, [flag]: true, step: steps[0] });
@@ -1540,7 +1562,7 @@ export class ChartManager {
     if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a, end, step: steps[0] });
-      delete live.allLines; delete live.dirTape; delete live.sizeView;
+      delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.conflView;
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a, end, [flag]: true, step: steps[0] });
@@ -1613,14 +1635,30 @@ export class ChartManager {
     if (!d) return false;
     // The direction steps' butterflies start static at their anchors; a click floats them first.
     // The pinch: the levels with the distributions as strips at the right
-    // edge (its main view, where it opens) → the same with every aVWAP of
-    // both groups drawn (avwap_density.js _drawPinchAvwaps) → the levels with each group's
+    // edge and every aVWAP of both groups drawn (avwap_density.js
+    // _drawPinchAvwaps; its main view, where it opens) → the levels with each group's
     // strip on its own extreme candle and the volume profile as bars →
-    // everything → strips (its volume profile, normal or purple / orange, is
-    // chosen by the key — see togglePinchAtX).
-    d.view = (d.pinch ? { bars: 'lines', lines: 'avwaps', avwaps: 'anchors', anchors: 'bars', dual: 'lines' }
+    // everything → back (its volume profile, normal or purple / orange, is
+    // chosen by the key — see togglePinchAtX). (The strips without the
+    // aVWAPs, 'lines', is no longer in the cycle.)
+    d.view = (d.pinch ? { bars: 'avwaps', lines: 'avwaps', avwaps: 'anchors', anchors: 'bars', dual: 'avwaps' }
       : d.dir || d.pairDir ? { bars: 'float', float: 'heat', heat: 'moving', moving: 'bars' }
       : { bars: 'heat', heat: 'moving', moving: 'bars', float: 'heat' })[d.view];
+    if (this._curN >= 0) this.reveal(this._curN);
+    return true;
+  }
+
+  /** Shift+click at chart-local (x, y) on a Shift+H pinch (its volume
+   * profile / strips or a density POC line): widen each density POC into a
+   * zone — ±DENS_ZONE_ATR[step] ATR around it (avwap_density.js) — with the
+   * aVWAPs ending inside it drawn, a step a click, then back to the plain
+   * POCs. True if one was hit. */
+  widenPinchZoneAt(x, y) {
+    const hit = this._fanDensPrim?.hitTest(x, y);
+    const id = (this._fanDensList ?? []).find(D => D.id === hit)?.parent ?? hit;
+    const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.pinch) : null;
+    if (!d) return false;
+    d.zoneStep = ((d.zoneStep ?? 0) + 1) % (DENS_PINCH_ZONE_STEPS + 1);
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
   }

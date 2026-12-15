@@ -10,8 +10,12 @@
  * densest one that hold at least AVC_MIN_SHARE of all the aVWAPs; a zone's
  * members are the aVWAPs ending inside it.
  *
- * Steps (chart.js toggleClusterAtX, the entry's step — 'members', 'dual',
- * then 'va'; a click on the members view's bands or histogram swaps it for
+ * Steps (chart.js toggleClusterAtX, the entry's step — 'members' ('dual'
+ * is out of the cycle, its code kept), 'va', 'ldiv' (every aVWAP in the liquidity vs volume class of the
+ * level it ends on, that profile beside; a click: low-res), then 'curve'
+ * (every aVWAP by its total curvature — how far its direction has turned
+ * since it settled — _drawCurve), then 'tension' (fanned out and curved:
+ * loaded springs, bow, the envelope over time — _drawTension); a click on the members view's bands or histogram swaps it for
  * 'zones' and back, chart.js toggleClusterLinesAt):
  *  'dual'    the distribution as the '<' profile's purple / orange ('both'):
  *            right of the current candle, each level's density against half
@@ -38,11 +42,30 @@
  *            band's price width (in ATR) and how many aVWAPs end in it.
  * A further press removes it.
  */
-import { fanDensity, netRgb, drawAvwapFan, avwapAt, avwapKeyRgb } from './avwap_density.js';
+import { fanDensity, netRgb, drawAvwapFan, avwapAt, avwapKeyRgb, rampRgb } from './avwap_density.js';
 
 const AVC_ZONE_FRAC  = 0.4;    // a zone: levels at or above this share of the densest…
 const AVC_MIN_SHARE  = 0.05;   // …holding at least this share of all the aVWAPs
 const AVC_PEAK_W     = 1.5;
+const AVC_LDIV_BINS  = 120;    // 'ldiv': the liquidity vs volume profile's levels…
+const AVC_LDIV_ALPHA = [0.07, 0.8, 0.3, 0.85];   // …line opacity by class [none, liquidity (yellow), volume (grey), both (orange)]…
+const AVC_LDIV_NONE_RGB = '200,200,200';          // …unclassed lines
+const AVC_CURVE_K    = 5;      // 'curve': total curvature — slope over the last K bars against…
+const AVC_CURVE_SETTLE = 5;    // …its slope over K bars once this many in (its first jumps skipped)…
+const AVC_CURVE_Q    = 0.9;    // …|bend| scaled by this quantile of the fan's (full color at it and past)…
+const AVC_CURVE_MIN  = 0.12;   // …ranked under this (after AVC_RANK_GAMMA): the least curved, faint grey…
+const AVC_RECENT_HALF = 0.25;  // …ranks weighted to the newer lines: weight halves every this share of the fan's span in age…
+const AVC_RECENT_MIN = 15;     // …(at least this many bars)…
+const AVC_RANK_GAMMA = 2;      // …lines colored by rank against each other, squared: the top few neon / magenta, the middle teal / red
+const AVC_CURVE_STEPS = 10;    // …strength in this many steps (batched paths)…
+const AVC_CURVE_ALPHA = [0.06, 0.35, 0.95];   // …opacity [flat, just curved, most curved]…
+const AVC_CURVE_FLAT_RGB = '150,150,150';
+const AVC_CURVE_BINS = 60;     // …its histogram's levels
+const AVC_TEN_STRETCH = 3;     // 'tension': stretch from price full at this many ATR…
+const AVC_TEN_SAMPLES = 40;    // …bow sampled at most this many points along each line…
+const AVC_TEN_ENV_Q  = 0.1;    // …envelope view: the band between these quantiles of the aVWAPs…
+const AVC_TEN_ENV_MAX = 300;   // …at most this many aVWAPs per bar…
+const AVC_TEN_ENV_ALPHA = [0.08, 0.4];   // …opacity mixed → all bending one way
 const AVC_HIST_GAP   = 6;      // histogram: this far right of the current candle (plus one candle)…
 const AVC_HIST_W     = 120;    // …its longest bar at most this long (px), within the room before the price axis…
 const AVC_HIST_ALPHA = [0.22, 0.8];   // …levels outside / inside a zone
@@ -58,6 +81,26 @@ const AVC_LOWRES_PX  = 4;               // …each with a point only every this 
 
 /** The clusters of anchor a's aVWAPs as of bar top: { P (the fanDensity
  * profile), zones: [{ b0, b1, lo, hi, peak, share, rgb, n }] } — or null. */
+/** Rank each value against the rest (0 … 1 by |value|, ties shared),
+ * curved by AVC_RANK_GAMMA so only the top of the fan reaches the ramp's
+ * electric end: Map key → k. Zero values get 0. */
+function rankK(entries, weight = null) {
+  // weight(key) (recency, see recencyW): each value scaled by it before ranking.
+  if (weight) entries = [...entries].map(([k, v]) => [k, v * weight(k)]);
+  const list = [...entries].filter(([, v]) => v !== 0).sort((p, q) => Math.abs(p[1]) - Math.abs(q[1]));
+  const out = new Map(), n = list.length;
+  list.forEach(([k], i) => out.set(k, n > 1 ? Math.pow(i / (n - 1), AVC_RANK_GAMMA) : 1));
+  return out;
+}
+
+/** Recency weight for the curvature ranks: an aVWAP anchored at c, as of
+ * top over a fan from a, halves every AVC_RECENT_HALF of the fan's span in
+ * age (at least AVC_RECENT_MIN bars) — the newer lines' curves first. */
+function recencyW(a, top) {
+  const half = Math.max(AVC_RECENT_MIN, (top - a) * AVC_RECENT_HALF);
+  return c => Math.pow(0.5, (top - c) / half);
+}
+
 export function avwapClusters(engine, a, top) {
   const P = fanDensity(engine, a, top, true, true);
   if (!P || !(P.max > 0)) return null;
@@ -137,9 +180,330 @@ export class AvwapClusterPrimitive {
       if (!c.data) continue;
       if (C.step === 'dual') this._drawDual(target, C, c.data);
       else if (C.step === 'va') this._drawVa(target, C, c.data);
+      else if (C.step === 'ldiv') this._drawLdiv(target, C, e);
+      else if (C.step === 'curve') this._drawCurve(target, C, e);
+      else if (C.step === 'tension') this._drawTension(target, C, e);
       else this._drawOne(target, C, c.data);
     }
   }
+  /** 'ldiv': every aVWAP from C.a (thinned as drawAvwapFan does; low-res by
+   * a click as the value area's) in the '<' liquidity vs volume class of the
+   * level it ends on as of C.top — yellow liquidity (a cost basis on a deep,
+   * absorbent level), orange both, grey volume (on a level only fast volume
+   * passed through), unclassed faint — on that profile over the same span,
+   * drawn right of the current candle so the colors' source shows. */
+  /** Each aVWAP's total curvature as of top — how much its direction has
+   * turned over its life: its slope now (over the last AVC_CURVE_K bars)
+   * minus its slope once settled (over the K bars after its first
+   * AVC_CURVE_SETTLE), in ATR per bar (the integral of its curvature).
+   * + it turned up (a U: fell, now rises — or a fall flattening), − it
+   * turned down (an arch). Straight lines, however steep: 0. Younger than
+   * SETTLE + 2K bars: not measured. { bend: Map c → turn, scale
+   * (AVC_CURVE_Q quantile of |turn|) }. */
+  _curveData(e, a, top) {
+    const cv = e._cumVol, cp = e._cumPV, K = AVC_CURVE_K, S = AVC_CURVE_SETTLE, atr = e._getAtr(14)[top];
+    if (!(atr > 0)) return null;
+    const v0 = c => (c > 0 ? cv[c - 1] : 0), p0 = c => (c > 0 ? cp[c - 1] : 0);
+    const at = (c, t) => { const v = cv[t] - v0(c); return v > 0 ? (cp[t] - p0(c)) / v : null; };
+    const bend = new Map(), mags = [];
+    for (let c = a; c <= top - S - 2 * K; c++) {
+      const s0a = at(c, c + S), s0b = at(c, c + S + K), s1a = at(c, top - K), s1b = at(c, top);
+      if (s0a == null || s0b == null || s1a == null || s1b == null) continue;
+      const turn = ((s1b - s1a) - (s0b - s0a)) / K / atr;
+      bend.set(c, turn); mags.push(Math.abs(turn));
+    }
+    if (!mags.length) return null;
+    mags.sort((p, q) => p - q);
+    const scale = mags[Math.min(mags.length - 1, Math.floor(mags.length * AVC_CURVE_Q))] || mags.at(-1);
+    return scale > 0 ? { bend, scale } : null;
+  }
+
+  /** 'curve': every aVWAP from C.a (too young to measure left out),
+   * colored by its total curvature (how far its direction has turned over
+   * its life) — turned up teal → neon green, turned down red → magenta, by |bend| against the fan's AVC_CURVE_Q quantile — the
+   * barely curved ones faint grey; with a histogram right of the current
+   * candle of where the bending ones end (each level its total bend, net
+   * color). A click on the histogram: turned-up only → turned-down only →
+   * per-bar (average curvature, both sides) → both (C.curveSide); low-res carries over from the value area / fan
+   * steps; Shift+click hides the histogram as in the other steps. */
+  _drawCurve(target, C, e) {
+    const key = `${C.a}|${C.top}`;
+    let K = this._curve?.get(C.id);
+    if (!K || K.key !== key || K.engine !== e) (this._curve ??= new Map()).set(C.id, K = { key, engine: e, D: this._curveData(e, C.a, C.top) });
+    const D = K.D;
+    if (!D) return;
+    // Relative to each other: each line's rank in the fan by |turn| (rankK).
+    D.rank ??= rankK(D.bend, recencyW(C.a, C.top));
+    // Per-bar view (C.curveSide 'per', a click): ranked by average curvature —
+    // total turn ÷ the line's measured length in bars — with no recency
+    // weight (short lines already gain): tight hooks over long gentle sweeps.
+    const perBar = C.curveSide === 'per';
+    if (perBar) D.rankPer ??= rankK([...D.bend].map(([c, b]) => [c, b / Math.max(1, C.top - c - AVC_CURVE_SETTLE)]));
+    const R = perBar ? D.rankPer : D.rank;
+    const steps = AVC_CURVE_STEPS, kOf = c => R.get(c) ?? 0;
+    // C.curveSide (a click): 'up' / 'down' — only that side highlighted, the other drawn as the straight ones.
+    const side = C.curveSide, off = b => (side === 'up' && b < 0) || (side === 'down' && b >= 0);
+    const style = (c) => {
+      const b = D.bend.get(c);
+      if (b == null) return null;
+      const q = Math.round(kOf(c) * steps) / steps;
+      if (q < AVC_CURVE_MIN || off(b)) return `rgba(${AVC_CURVE_FLAT_RGB},${AVC_CURVE_ALPHA[0]})`;
+      return `rgba(${rampRgb(b >= 0, q)},${(AVC_CURVE_ALPHA[1] + (AVC_CURVE_ALPHA[2] - AVC_CURVE_ALPHA[1]) * q).toFixed(2)})`;
+    };
+    const ts = this._chart.timeScale(), yOf = p => this._series.priceToCoordinate(p);
+    const xr = ts.logicalToCoordinate(C.top);
+    if (xr == null) return;
+    // Where the bending ones end: per level, the up and down bend summed.
+    const cv = e._cumVol, cp = e._cumPV, ends = [];
+    let lo = Infinity, hi = -Infinity;
+    for (const [c, b] of D.bend) {
+      const v = cv[C.top] - (c > 0 ? cv[c - 1] : 0);
+      if (!(v > 0)) continue;
+      const p = (cp[C.top] - (c > 0 ? cp[c - 1] : 0)) / v;
+      ends.push([p, b, c]); lo = Math.min(lo, p); hi = Math.max(hi, p);
+    }
+    const nb = AVC_CURVE_BINS, bs = hi > lo ? (hi - lo) / nb : 1, up = new Float64Array(nb), dn = new Float64Array(nb);
+    for (const [p, b, c] of ends) {
+      const k = Math.min(nb - 1, Math.floor((p - lo) / bs)), m = R.get(c) ?? 0;
+      if (m < AVC_CURVE_MIN || off(b)) continue;
+      if (b >= 0) up[k] += m; else dn[k] += m;
+    }
+    let hmax = 0;
+    for (let k = 0; k < nb; k++) hmax = Math.max(hmax, up[k] + dn[k]);
+    const xs = xr + AVC_HIST_GAP + ts.options().barSpacing, W = Math.max(24, Math.min(AVC_HIST_W, ts.width() - xs - 40));
+    const yT = yOf(lo + nb * bs), yB = yOf(lo);
+    if (yT != null && yB != null) this._geo.push({ id: C.id, x0: xs, xr: xs, hx0: xs, hx1: xs + W, hy0: Math.min(yT, yB), hy1: Math.max(yT, yB), bands: [] });
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      drawAvwapFan(ctx, this._chart, this._series, e, C.top, [{ from: C.a, hide: (end, c) => !D.bend.has(c) }], undefined,
+        { styleOf: (end, c) => style(c), ...(C.lowRes ? { maxLines: AVC_LOWRES_LINES, minPx: AVC_LOWRES_PX } : {}) });
+      if (C.noProfile || !(hmax > 0)) return;
+      ctx.save();
+      for (let k = 0; k < nb; k++) {
+        const t = up[k] + dn[k];
+        if (!(t > 0)) continue;
+        const ya = yOf(lo + (k + 1) * bs), yb = yOf(lo + k * bs);
+        if (ya == null || yb == null) continue;
+        const net = (up[k] - dn[k]) / t;
+        ctx.fillStyle = `rgba(${rampRgb(net >= 0, 0.35 + 0.65 * Math.abs(net))},${(0.25 + 0.55 * t / hmax).toFixed(2)})`;
+        const a = Math.round(ya);
+        ctx.fillRect(xs, a, t / hmax * W, Math.max(1, Math.round(yb) - a));
+      }
+      ctx.restore();
+    });
+  }
+
+  /** 'tension' data as of top, per aVWAP c measured (old enough, as
+   * _curveData): stretch (close − it, ATR: + it's below price), turn (its
+   * total curvature, as _curveData), bow (how far its path sags from the
+   * straight chord between its settled start and now, ATR, signed + below
+   * the chord — a U — and − above — an arch), and spring (0 … 1: stretched
+   * AND bending toward price — a loaded spring: stretch toward full at
+   * AVC_TEN_STRETCH ATR, times its turn against the fan's AVC_CURVE_Q
+   * quantile; 0 when bending away). Plus scales for bow. */
+  _tensionData(e, a, top) {
+    const T = this._curveData(e, a, top);
+    if (!T) return null;
+    const cv = e._cumVol, cp = e._cumPV, S = AVC_CURVE_SETTLE, atr = e._getAtr(14)[top], close = e._closes?.[top];
+    if (!(atr > 0) || close == null) return null;
+    const v0 = c => (c > 0 ? cv[c - 1] : 0), p0 = c => (c > 0 ? cp[c - 1] : 0);
+    const at = (c, t) => { const v = cv[t] - v0(c); return v > 0 ? (cp[t] - p0(c)) / v : null; };
+    const rows = new Map(), bows = [];
+    for (const [c, turn] of T.bend) {
+      const now = at(c, top);
+      if (now == null) continue;
+      const stretch = (close - now) / atr;
+      // Bow: the largest deviation from the chord, sampled at most AVC_TEN_SAMPLES points.
+      const j0 = c + S, ya = at(c, j0), n = top - j0, step = Math.max(1, Math.ceil(n / AVC_TEN_SAMPLES));
+      let bow = 0;
+      if (ya != null && n > 0) for (let j = j0 + step; j < top; j += step) {
+        const y = at(c, j);
+        if (y == null) continue;
+        const d = (ya + (now - ya) * (j - j0) / n - y) / atr;   // + the path below its chord
+        if (Math.abs(d) > Math.abs(bow)) bow = d;
+      }
+      const toward = Math.sign(turn) === Math.sign(stretch) && stretch !== 0;
+      const spring = toward ? Math.min(1, Math.abs(stretch) / AVC_TEN_STRETCH) * Math.min(1, Math.abs(turn) / T.scale) : 0;
+      rows.set(c, { c, stretch, turn, bow, spring });
+      bows.push(Math.abs(bow));
+    }
+    if (!rows.size) return null;
+    bows.sort((p, q) => p - q);
+    const bowScale = bows[Math.min(bows.length - 1, Math.floor(bows.length * AVC_CURVE_Q))] || bows.at(-1) || 1;
+    return { rows, bowScale, close, atr };
+  }
+
+  /** The fan's envelope over time, as of each bar t (no lookahead; cached
+   * per anchor and extended as replay advances): the band between its
+   * AVC_TEN_ENV_Q and 1 − AVC_TEN_ENV_Q quantiles of the aVWAPs' values at
+   * t, and its net bend (the measured aVWAPs' local turn over 2K bars,
+   * turned-up share minus turned-down share, weighted by size, −1 … 1). */
+  _envRows(e, a, top) {
+    let T = this._env;
+    if (!T || T.a !== a || T.engine !== e || T.bars !== e._bars) T = this._env = { a, engine: e, bars: e._bars, rows: [] };
+    const cv = e._cumVol, cp = e._cumPV, K = AVC_CURVE_K, A = e._getAtr(14);
+    const v0 = c => (c > 0 ? cv[c - 1] : 0), p0 = c => (c > 0 ? cp[c - 1] : 0);
+    const at = (c, t) => { const v = cv[t] - v0(c); return v > 0 ? (cp[t] - p0(c)) / v : null; };
+    for (let t = a + T.rows.length; t <= top; t++) {
+      const vals = [];
+      let up = 0, dn = 0;
+      const stride = Math.max(1, Math.ceil((t - a + 1) / AVC_TEN_ENV_MAX));
+      for (let c = a; c <= t; c += stride) {
+        const y = at(c, t);
+        if (y == null) continue;
+        vals.push(y);
+        if (c <= t - 2 * K && A[t] > 0) {
+          const y1 = at(c, t - K), y0 = at(c, t - 2 * K);
+          if (y1 != null && y0 != null) { const b = ((y - y1) - (y1 - y0)) / K / A[t]; if (b > 0) up += b; else dn -= b; }
+        }
+      }
+      if (vals.length < 3) { T.rows.push(null); continue; }
+      vals.sort((p, q) => p - q);
+      const q = f => vals[Math.min(vals.length - 1, Math.max(0, Math.round(f * (vals.length - 1))))];
+      T.rows.push({ lo: q(AVC_TEN_ENV_Q), hi: q(1 - AVC_TEN_ENV_Q), net: up + dn > 0 ? (up - dn) / (up + dn) : 0,
+                    spread: A[t] > 0 ? (q(1 - AVC_TEN_ENV_Q) - q(AVC_TEN_ENV_Q)) / A[t] : 0 });
+    }
+    return T.rows;
+  }
+
+  /** 'tension': fanned-out and curved — the setups for a breakout or a
+   * snap-back. Its click views (C.tenView):
+   *  'spring' (default) loaded springs — aVWAPs both stretched from price
+   *           and bending toward it: below price and turning up teal →
+   *           neon, above and turning down red → magenta, by spring; the
+   *           rest faint. Histogram right of the current candle: where the
+   *           loaded ones end (their summed spring, colored by side).
+   *  'bow'    each aVWAP by its bow (how visibly its path sags from a
+   *           straight line, ATR): U teal → neon, arch red → magenta;
+   *           histogram likewise.
+   *  'env'    the fan's envelope over time: a column per candle spanning the
+   *           middle of its aVWAPs as of that candle, teal where they're
+   *           mostly bending up, red down, grey mixed — watch it widen
+   *           (fanning out) and price stretch away from it or snap back. */
+  _drawTension(target, C, e) {
+    const view = C.tenView ?? 'spring';
+    const ts = this._chart.timeScale(), yOf = p => this._series.priceToCoordinate(p);
+    const xr = ts.logicalToCoordinate(C.top);
+    if (xr == null) return;
+    const xs = xr + AVC_HIST_GAP + ts.options().barSpacing, W = Math.max(24, Math.min(AVC_HIST_W, ts.width() - xs - 40));
+    if (view === 'env') {
+      const rows = this._envRows(e, C.a, C.top), range = ts.getVisibleLogicalRange();
+      if (!range) return;
+      const half = ts.options().barSpacing / 2;
+      const from = Math.max(C.a, Math.floor(range.from) - 1), to = Math.min(C.top, Math.ceil(range.to) + 1);
+      let lo = Infinity, hi = -Infinity;
+      target.useMediaCoordinateSpace(({ context: ctx }) => {
+        ctx.save();
+        for (let i = from; i <= to; i++) {
+          const R = rows[i - C.a], x = ts.logicalToCoordinate(i);
+          if (!R || x == null) continue;
+          const ya = yOf(R.hi), yb = yOf(R.lo);
+          if (ya == null || yb == null) continue;
+          lo = Math.min(lo, R.lo); hi = Math.max(hi, R.hi);
+          const k = Math.abs(R.net);
+          ctx.fillStyle = `rgba(${k < 0.15 ? AVC_CURVE_FLAT_RGB : rampRgb(R.net >= 0, 0.3 + 0.7 * k)},${(AVC_TEN_ENV_ALPHA[0] + (AVC_TEN_ENV_ALPHA[1] - AVC_TEN_ENV_ALPHA[0]) * k).toFixed(3)})`;
+          ctx.fillRect(x - half, Math.min(ya, yb), half * 2, Math.max(1, Math.abs(yb - ya)));
+        }
+        ctx.restore();
+      });
+      // For hitTest (a click steps the view): across the span over the envelope's range.
+      const yT = yOf(hi), yB = yOf(lo), x0 = Math.max(0, ts.logicalToCoordinate(C.a) ?? 0);
+      if (yT != null && yB != null) this._geo.push({ id: C.id, x0, xr, hx0: x0, hx1: xr, hy0: Math.min(yT, yB), hy1: Math.max(yT, yB), bands: [] });
+      return;
+    }
+    const key = `${C.a}|${C.top}`;
+    let K = this._tension?.get(C.id);
+    if (!K || K.key !== key || K.engine !== e) (this._tension ??= new Map()).set(C.id, K = { key, engine: e, D: this._tensionData(e, C.a, C.top) });
+    const D = K.D;
+    if (!D) return;
+    // Each line's score (0 … 1) and side (true: teal ramp).
+    // Relative to each other: each line's rank in the fan (rankK) by bow, or by spring.
+    const rw = recencyW(C.a, C.top);
+    D.rankBow ??= rankK([...D.rows].map(([c, r]) => [c, r.bow]), rw);
+    D.rankSpring ??= rankK([...D.rows].map(([c, r]) => [c, r.spring]), rw);
+    const score = r => (view === 'bow' ? D.rankBow.get(r.c) ?? 0 : D.rankSpring.get(r.c) ?? 0);
+    const sideUp = r => (view === 'bow' ? r.bow >= 0 : r.stretch >= 0);
+    const steps = AVC_CURVE_STEPS;
+    const style = c => {
+      const r = D.rows.get(c);
+      if (!r) return null;
+      const q = Math.round(score(r) * steps) / steps;
+      if (q < AVC_CURVE_MIN) return `rgba(${AVC_CURVE_FLAT_RGB},${AVC_CURVE_ALPHA[0]})`;
+      return `rgba(${rampRgb(sideUp(r), q)},${(AVC_CURVE_ALPHA[1] + (AVC_CURVE_ALPHA[2] - AVC_CURVE_ALPHA[1]) * q).toFixed(2)})`;
+    };
+    // Where the scoring ones end: per level, the up / down sides summed.
+    const ends = [];
+    let lo = Infinity, hi = -Infinity;
+    for (const [c, r] of D.rows) {
+      const p = D.close - r.stretch * D.atr;
+      ends.push([p, r]); lo = Math.min(lo, p); hi = Math.max(hi, p);
+    }
+    const nb = AVC_CURVE_BINS, bs = hi > lo ? (hi - lo) / nb : 1, up = new Float64Array(nb), dn = new Float64Array(nb);
+    for (const [p, r] of ends) {
+      const m = score(r);
+      if (m < AVC_CURVE_MIN) continue;
+      const k = Math.min(nb - 1, Math.floor((p - lo) / bs));
+      if (sideUp(r)) up[k] += m; else dn[k] += m;
+    }
+    let hmax = 0;
+    for (let k = 0; k < nb; k++) hmax = Math.max(hmax, up[k] + dn[k]);
+    const yT = yOf(lo + nb * bs), yB = yOf(lo);
+    if (yT != null && yB != null) this._geo.push({ id: C.id, x0: xs, xr: xs, hx0: xs, hx1: xs + W, hy0: Math.min(yT, yB) - 4, hy1: Math.max(yT, yB) + 4, bands: [] });
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      drawAvwapFan(ctx, this._chart, this._series, e, C.top, [{ from: C.a, hide: (end, c) => !D.rows.has(c) }], undefined,
+        { styleOf: (end, c) => style(c), ...(C.lowRes ? { maxLines: AVC_LOWRES_LINES, minPx: AVC_LOWRES_PX } : {}) });
+      if (C.noProfile || !(hmax > 0)) return;
+      ctx.save();
+      for (let k = 0; k < nb; k++) {
+        const t = up[k] + dn[k];
+        if (!(t > 0)) continue;
+        const ya = yOf(lo + (k + 1) * bs), yb = yOf(lo + k * bs);
+        if (ya == null || yb == null) continue;
+        const net = (up[k] - dn[k]) / t;
+        ctx.fillStyle = `rgba(${rampRgb(net >= 0, 0.35 + 0.65 * Math.abs(net))},${(0.25 + 0.55 * t / hmax).toFixed(2)})`;
+        const a = Math.round(ya);
+        ctx.fillRect(xs, a, t / hmax * W, Math.max(1, Math.round(yb) - a));
+      }
+      ctx.restore();
+    });
+  }
+
+  _drawLdiv(target, C, e) {
+    const key = `${C.a}|${C.top}`;
+    let L = this._ldiv?.get(C.id);
+    if (!L || L.key !== key || L.engine !== e) {
+      (this._ldiv ??= new Map()).set(C.id, L = { key, engine: e, P: e.liqVolProfile?.(C.a, C.top, AVC_LDIV_BINS) ?? null });
+    }
+    const P = L.P;
+    if (!P) return;
+    const clsAt = p => {
+      const b = Math.floor((p - P.priceMin) / P.binSize);
+      return b >= 0 && b < P.cls.length ? P.cls[b] : 0;
+    };
+    const style = AVC_LDIV_ALPHA.map((a, c) => `rgba(${c ? P.rgb[c] : AVC_LDIV_NONE_RGB},${a})`);
+    const ts = this._chart.timeScale(), yOf = p => this._series.priceToCoordinate(p);
+    const xr = ts.logicalToCoordinate(C.top);
+    if (xr == null) return;
+    const xs = xr + AVC_HIST_GAP + ts.options().barSpacing, W = Math.max(24, Math.min(AVC_HIST_W, ts.width() - xs - 40));
+    // For hitTest (a click toggles low-res): the profile's box.
+    const yT = yOf(P.priceMin + P.cls.length * P.binSize), yB = yOf(P.priceMin);
+    if (yT != null && yB != null) this._geo.push({ id: C.id, x0: xs, xr: xs, hx0: xs, hx1: xs + W, hy0: Math.min(yT, yB), hy1: Math.max(yT, yB), bands: [] });
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      drawAvwapFan(ctx, this._chart, this._series, e, C.top, [{ from: C.a }], undefined,
+        { styleOf: end => style[clsAt(end)], ...(C.lowRes ? { maxLines: AVC_LOWRES_LINES, minPx: AVC_LOWRES_PX } : {}) });
+      ctx.save();
+      // C.noProfile (a Shift+click): the aVWAPs only — the profile's place stays clickable.
+      for (let b = 0; b < P.cls.length; b++) {
+        const c = P.cls[b];
+        if (C.noProfile || !c || !(P.max > 0)) continue;
+        const ya = yOf(P.priceMin + (b + 1) * P.binSize), yb = yOf(P.priceMin + b * P.binSize);
+        if (ya == null || yb == null) continue;
+        ctx.fillStyle = `rgba(${P.rgb[c]},${c === 2 ? 0.3 : 0.55})`;
+        ctx.fillRect(xs, Math.round(ya), Math.abs(P.D[b]) / P.max * W, Math.max(1, Math.round(yb) - Math.round(ya)));
+      }
+      ctx.restore();
+    });
+  }
+
 
   _drawOne(target, C, { P, zones }) {
     const e = this._cm._engine, ts = this._chart.timeScale(), yOf = p => this._series.priceToCoordinate(p);
@@ -163,7 +527,8 @@ export class AvwapClusterPrimitive {
       this._geo.push({ id: C.id, x0, xr, hx0: xs, hx1: xs + W, hy0: Math.min(yHi ?? 0, yLo ?? 0), hy1: Math.max(yHi ?? 0, yLo ?? 0),
         bands: zones.map(z => [yOf(z.hi), yOf(z.lo)]).filter(([a, b]) => a != null && b != null) });
       const inZone = b => zones.some(z => b >= z.b0 && b <= z.b1);
-      for (let b = 0; b < P.dens.length; b++) {
+      // C.noProfile (a Shift+click): the aVWAPs only — no histogram or labels; its place stays clickable.
+      if (!C.noProfile) for (let b = 0; b < P.dens.length; b++) {
         const t = P.dens[b] / P.max;
         if (t < 0.01) continue;
         const ya = yOf(P.lo + (b + 1) * P.step), yb = yOf(P.lo + b * P.step);
@@ -176,7 +541,7 @@ export class AvwapClusterPrimitive {
       ctx.font = '10px sans-serif';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = AVC_LABEL;
-      for (const z of zones) {
+      if (!C.noProfile) for (const z of zones) {
         const y = yOf(z.peak);
         if (y == null) continue;
         ctx.fillText(`${Math.round(z.share * 100)}% · ${z.n}`, xs + W + 4, y);
@@ -205,7 +570,7 @@ export class AvwapClusterPrimitive {
       // (No level lines: the bright aVWAPs and the histogram show the value area.)
       // Histogram: each level in its net direction color, the value area's bright.
       const xs = xr + AVC_HIST_GAP + ts.options().barSpacing, W = Math.max(24, Math.min(AVC_HIST_W, ts.width() - xs - 70));
-      for (let b = 0; b < P.dens.length; b++) {
+      if (!C.noProfile) for (let b = 0; b < P.dens.length; b++) {   // (C.noProfile, a Shift+click: the aVWAPs only)
         const t = P.dens[b] / P.max;
         if (t < 0.01) continue;
         const y0 = yOf(P.lo + (b + 1) * P.step), y1 = yOf(P.lo + b * P.step);
@@ -219,7 +584,7 @@ export class AvwapClusterPrimitive {
       this._geo.push({ id: C.id, x0, xr, hx0: xs, hx1: xs + W, hy0: Math.min(yH ?? 0, yL ?? 0), hy1: Math.max(yH ?? 0, yL ?? 0),
         bands: yv0 != null && yv1 != null ? [[yv0, yv1]] : [] });
       // Label: its width in ATR and its aVWAP count, at its top edge.
-      if (ya != null) {
+      if (ya != null && !C.noProfile) {
         ctx.font = '10px sans-serif';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = AVC_LABEL;
@@ -252,9 +617,12 @@ export class AvwapClusterPrimitive {
       b = e;
     }
     const xs = xr + AVC_HIST_GAP + ts.options().barSpacing, W = Math.max(24, Math.min(AVC_DUAL_W, ts.width() - xs - 4));
+    // For hitTest (a Shift+click hides / shows the histogram): its box.
+    const yT = yOf(P.lo + (b1 + 1) * P.step), yB = yOf(P.lo + b0 * P.step);
+    if (yT != null && yB != null) this._geo.push({ id: C.id, x0: xs, xr: xs, hx0: xs, hx1: xs + W, hy0: Math.min(yT, yB), hy1: Math.max(yT, yB), bands: [] });
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
-      for (let b = b0; b <= b1; b++) {
+      if (!C.noProfile) for (let b = b0; b <= b1; b++) {   // (C.noProfile, a Shift+click: the mound peak lines only)
         const ya = yOf(P.lo + (b + 1) * P.step), yb = yOf(P.lo + b * P.step);
         if (ya == null || yb == null) continue;
         const a = Math.round(ya), z = Math.max(a + 1, Math.round(yb)), t = T(b);

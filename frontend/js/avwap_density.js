@@ -77,11 +77,11 @@
  * plus the normal volume
  * profile over both legs — where the volume actually traded — drawn from
  * the current candle rightward, into the empty space past it, with its POC
- * line (_drawPinchVp). A click
- * shows only the three levels: the two density POCs and the volume profile
- * with its POC ('lines') — the distributions there as three thin vertical
+ * line (_drawPinchVp). It opens on the three levels: the two density POCs and the volume profile
+ * with its POC — the distributions there as three thin vertical
  * strips right of the current candle (_drawPinchStrips) instead of wide
- * histograms, so fewer candles are covered; a further click ('anchors')
+ * histograms, so fewer candles are covered — with every aVWAP of both
+ * groups drawn ('avwaps', _drawPinchAvwaps); a click ('anchors')
  * puts each group's strip on its own extreme candle instead
  * (_drawAnchorStrips) and the volume profile back as bars. Further Shift+H presses step the volume profile's
  * mode (F.vp, _pinchVpBar): purple / orange (the '<' profile's 'both': each
@@ -175,6 +175,10 @@ const DENS_AV_ALPHA   = [0.16, 0.7];
 const DENS_AV_NEAR    = 1.5;
 const DENS_AV_MAX     = 300;             // …at most this many lines a group (long spans thinned)…
 const DENS_AV_STEPS   = 8;               // …and their direction colors in this many steepness steps a side
+// Shift+click on a pinch (chart.js widenPinchZoneAt, F.zoneStep): each
+// density POC widened into a zone of ±this × ATR(14) (at least DENS_AV_NEAR
+// levels), a step a click, with the aVWAPs ending inside it drawn bright
+const DENS_ZONE_ATR   = [0.25, 0.5, 1];
 const DENS_STRIP_W    = 8;      // pinch levels view: each distribution as a vertical strip this wide…
 const DENS_STRIP_GAP  = 3;      // …this far apart…
 const DENS_STRIP_ALPHA = [0.12, 0.9];   // …shaded sparse … dense
@@ -303,7 +307,7 @@ export function pinchStateAt(engine, a, t, side = 'hi') {
 /** Direction view color: steepness k (0..1) along its direction's ramp —
  * rising grey → teal → neon green, falling grey → red → magenta (the σ-zone
  * colors) — so a flat level is grey and the steepest the most electric. */
-function rampRgb(rising, k) {
+export function rampRgb(rising, k) {
   const [g, mid, end] = (rising ? DENS_DIR_RAMP.up : DENS_DIR_RAMP.down).map(c => c.split(',').map(Number));
   const [p, q, t] = k <= 0.5 ? [g, mid, k / 0.5] : [mid, end, (k - 0.5) / 0.5];
   return p.map((x, i) => Math.round(x + (q[i] - x) * t)).join(',');
@@ -650,7 +654,7 @@ export function drawAvwapFan(ctx, chart, series, e, top, groups, alpha = DENS_AV
   // opts.minPx (low-res): a point only every this many px along each line
   // (the last bar always), instead of one per bar.
   const jStep = opts.minPx ? Math.max(1, Math.ceil(opts.minPx / ts.options().barSpacing)) : 1;
-  const faint = new Map(), bright = new Map();   // color key → Path2D
+  const faint = new Map(), bright = new Map(), styled = new Map();   // color key (or rgba, opts.styleOf) → Path2D
   const pathFor = (m, key) => m.get(key) ?? m.set(key, new Path2D()).get(key);
   for (const g of groups) {
     const to = Math.min(g.to ?? top, top);
@@ -666,7 +670,8 @@ export function drawAvwapFan(ctx, chart, series, e, top, groups, alpha = DENS_AV
       ? Array.from({ length: opts.maxLines }, (_, k) => keep[Math.round(k * (keep.length - 1) / (opts.maxLines - 1))])
       : keep;
     for (const [c, av] of pick) {
-      const path = pathFor(g.bright?.(av.end, c) ? bright : faint, av.key);
+      // opts.styleOf(end, c) → an rgba() string overrides the direction color (own paths, in `styled`).
+      const path = opts.styleOf ? pathFor(styled, opts.styleOf(av.end, c)) : pathFor(g.bright?.(av.end, c) ? bright : faint, av.key);
       const vol0 = c > 0 ? cv[c - 1] : 0, pv0 = c > 0 ? cp[c - 1] : 0;
       let started = false;
       for (let j = Math.max(c, xFrom); j <= xTo; j = j < xTo && j + jStep > xTo ? xTo : j + jStep) {
@@ -682,6 +687,7 @@ export function drawAvwapFan(ctx, chart, series, e, top, groups, alpha = DENS_AV
   ctx.lineWidth = 1;
   for (const [key, path] of faint) { ctx.strokeStyle = `rgba(${avwapKeyRgb(key)},${alpha[0]})`; ctx.stroke(path); }
   for (const [key, path] of bright) { ctx.strokeStyle = `rgba(${avwapKeyRgb(key)},${alpha[1]})`; ctx.stroke(path); }
+  for (const [style, path] of styled) { ctx.strokeStyle = style; ctx.stroke(path); }
   ctx.restore();
 }
 
@@ -792,7 +798,7 @@ export class FanDensityPrimitive {
     this._vpGeos = [];
     this._vpCache ??= new Map();
     for (const F of this._cm._fanPinches ?? []) {
-      if (F.avwaps) this._drawPinchAvwaps(target, F);   // under the rest
+      if (F.avwaps || F.zoneStep) this._drawPinchAvwaps(target, F);   // under the rest
       this._drawOnePinchVp(target, F);
       const c = this._vpCache.get(F.id);   // only this bar's profile (a skipped draw can leave an older one)
       if (c?.vp && c.key === `${F.from}|${F.top}`) this._evalPinchBreakout(F, c.vp);
@@ -1001,14 +1007,25 @@ export class FanDensityPrimitive {
    * rising, grey → red → magenta falling, more electric the steeper; flat
    * grey), faint. The ones ending within DENS_AV_NEAR density levels
    * of their group's density POC are drawn brighter: those are the aVWAPs
-   * that make it. Long spans are thinned to at most DENS_AV_MAX lines a group. */
+   * that make it. Long spans are thinned to at most DENS_AV_MAX lines a group.
+   * Widened (F.zoneStep, _pinchZones): bright are the ones ending in their
+   * group's zone instead — and outside this view (the strips, anchors,
+   * everything) only those are drawn. */
   _drawPinchAvwaps(target, F) {
     const e = this._cm._engine;
     if (!e?._cumVol || !this._chart || !this._series) return;
+    const zones = this._pinchZones(F);
     const groups = [];
     for (const k of ['phi', 'plo']) {
       const D = (this._cm._fanDensList ?? []).find(q => q.id === `${F.id}:${k}`);
       if (!D || D.a > F.top) continue;
+      const z = zones?.find(q => q.D.id === D.id);
+      if (z) {
+        const inZone = end => end >= z.lo && end <= z.hi;
+        groups.push({ from: D.a, bright: inZone, hide: F.avwaps ? undefined : end => !inZone(end) });
+        continue;
+      }
+      if (zones && !F.avwaps) continue;
       const P = this._byId.get(D.id)?._prof, near = P ? DENS_AV_NEAR * P.step : 0;
       groups.push({ from: D.a, bright: (end) => !!P && Math.abs(end - P.peak) <= near });
     }
@@ -1082,6 +1099,24 @@ export class FanDensityPrimitive {
       }
       ctx.restore();
     });
+  }
+
+  /** A widened pinch's density zones (F.zoneStep > 0, a Shift+click):
+   * per group, [{ D, lo, hi }]; null when not widened. */
+  _pinchZones(F) {
+    const e = this._cm._engine, k = F.zoneStep ?? 0;
+    if (!k || !e?._cumVol) return null;
+    const atr = e._getAtr(DENS_ATR)[F.top];
+    const out = [];
+    for (const key of ['phi', 'plo']) {
+      const D = (this._cm._fanDensList ?? []).find(q => q.id === `${F.id}:${key}`);
+      const P = D ? this._byId.get(D.id)?._prof : null;
+      if (!D || !P || !(P.max > 0) || D.a > F.top) continue;
+      const m = DENS_ZONE_ATR[Math.min(k, DENS_ZONE_ATR.length) - 1];
+      const hw = Math.max(DENS_AV_NEAR * P.step, Number.isFinite(atr) ? m * atr : 0);
+      out.push({ D, lo: P.peak - hw, hi: P.peak + hw });
+    }
+    return out;
   }
 
   /** A pinch's two density POCs as [{ peak, rgb }] — their prices and line
