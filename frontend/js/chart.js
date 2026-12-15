@@ -31,7 +31,7 @@ import { FanDist } from './fan_dist.js';
 import { PocFan, PocFanPrimitive } from './poc_fan.js';
 import { FanDensityPrimitive, pinchStateAt, pinchPair, DENS_BO_MIN_K } from './avwap_density.js';
 import { AvwapClusterPrimitive } from './avwap_cluster.js';
-import { ZoneMapPrimitive } from './avwap_zones.js';
+import { ZoneMapPrimitive, nextSizeView } from './avwap_zones.js';
 import { OBZoneSeries } from './ob_zone_series.js';
 import { FVGZoneSeries } from './fvg_zone_series.js';
 import { GapZoneSeries } from './gap_zone_series.js';
@@ -273,7 +273,8 @@ const C_PINCH_CANDLE = { hi: 'rgba(255,0,255,1)', lo: 'rgba(57,255,20,1)' };   /
 const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Alt+H high / low pair: red top, teal bottom
 const DENS_REANCHOR_BARS = 2;
 const AVC_STEPS = ['members', 'va', 'ldiv', 'curve', 'tension'];   // ('dual' out of the cycle; its code kept)   // Shift+A presses over its anchor: then removed ('zones' is a click on 'members')
-const ZM_STEPS  = ['size', 'tape', 'confl'];   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
+const ZM_LEVEL_STEPS = 2;   // Shift+D size step: Shift+click level widths (avwap_zones.js ZM_LEVEL_ATR), then back
+const ZM_STEPS  = ['size', 'osc', 'tape', 'confl'];   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
 // Shift+H presses over a pinch's candle step its volume profile through these
 // (avwap_density.js _pinchVpBar): orange; purple / orange (the '<' profile's
 // 'both'); its orange side alone (no indigo bars); liquidity vs volume
@@ -893,7 +894,7 @@ export class ChartManager {
       if (d.zmap) {
         // Shift+D zone maps (avwap_zones.js): from its anchor to this bar, or to its window's end.
         if (d.a <= n) this._zoneMapList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step === 'tape' && d.tapeView === 'persist' ? 'persist' : d.step,
-          dirTape: d.tapeView === 'dir', sizeView: d.sizeView, conflView: d.conflView });   // tape clicks: purple / orange → direction → persistence
+          dirTape: d.tapeView === 'dir', sizeView: d.sizeView, levelW: d.levelW, conflView: d.conflView, ichi: (d.oscIchi | 0) % 4 });   // tape clicks: purple / orange → direction → persistence
         continue;
       }
       if (d.cluster) {
@@ -1496,19 +1497,34 @@ export class ChartManager {
   }
 
   /** A click on a Shift+D view: the tape purple / orange → direction (teal /
-   * red) → zone persistence → purple / orange; size vs count's histogram steps difference → both distributions →
-   * weighted aVWAPs. True if hit. */
+   * red) → zone persistence → purple / orange; size vs count: its histogram
+   * steps the family (ratio → difference → both shapes), its map / aVWAPs
+   * the mode (map → today's aVWAPs → over time; avwap_zones.js
+   * nextSizeView). True if hit. */
   /** Shift+D size step: its histogram's hover tooltip at (x, y) —
    * { text, ms (its delay, or null for the default) } — or null. */
   zoneMapTooltipAt(x, y) { return this._zoneMapPrim?.tooltipAt(x, y) ?? null; }
 
+  /** Shift+click on a Shift+D size step (its histogram or its map /
+   * aVWAPs): wider density levels — 0.25 → 0.5 ATR → back to the fine
+   * ones (avwap_zones.js ZM_LEVEL_ATR). True if one was hit. */
+  widenZoneLevelsAt(x, y) {
+    const id = this._zoneMapPrim?.sizeHitAt(x, y);
+    const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.zmap && p.step === 'size') : null;
+    if (!d) return false;
+    d.levelW = ((d.levelW ?? 0) + 1) % (ZM_LEVEL_STEPS + 1);
+    if (this._curN >= 0) this.reveal(this._curN);
+    return true;
+  }
+
   toggleZoneTapeAt(x, y) {
-    const id = this._zoneMapPrim?.hitTest(x, y);
+    const hit = this._zoneMapPrim?.hitPart(x, y), id = hit?.id;
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.zmap) : null;
-    if (!d || (d.step !== 'tape' && d.step !== 'size' && d.step !== 'confl')) return false;
+    if (!d || (d.step !== 'tape' && d.step !== 'size' && d.step !== 'confl' && d.step !== 'osc')) return false;
+    if (d.step === 'osc') { d.oscIchi = ((d.oscIchi | 0) + 1) % 4; if (this._curN >= 0) this.reveal(this._curN); return true; }   // off → Ichimoku cloud → cost-basis Ichimoku → both
     if (d.step === 'confl') d.conflView = { base: 'ldiv', ldiv: 'lvn', lvn: null }[d.conflView ?? 'base'];
     else if (d.step === 'tape') d.tapeView = { base: 'dir', dir: 'persist', persist: 'base' }[d.tapeView ?? 'base'];
-    else d.sizeView = { rmap: 'map', map: 'diff', diff: 'both', both: 'ratio', ratio: 'rmap' }[d.sizeView ?? 'rmap'];
+    else d.sizeView = nextSizeView(d.sizeView ?? 'rmap', hit.part);   // histogram: the next family; the map / aVWAPs: the next mode
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
   }
@@ -1534,7 +1550,7 @@ export class ChartManager {
     } else if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a: i, step: steps[0] });
-      delete live.end; delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.conflView;   // a fresh start: no window, no click view
+      delete live.end; delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi;   // a fresh start: no window, no click view
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a: i, [flag]: true, step: steps[0] });
@@ -1562,7 +1578,7 @@ export class ChartManager {
     if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a, end, step: steps[0] });
-      delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.conflView;
+      delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi;
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a, end, [flag]: true, step: steps[0] });

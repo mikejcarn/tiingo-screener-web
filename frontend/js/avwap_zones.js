@@ -9,8 +9,18 @@
  * side of the '<' profile's purple / orange, applied to aVWAP density).
  *
  * Steps (chart.js toggleZoneMapAtX, the entry's step; press order: 'size'
- *  (opening on its ratio over-time map, then the difference map), 'tape'
- *  (clicks: direction, then 'persist'), 'confl'):
+ *  (clicks: its histogram and its views, below), 'osc', 'tape' (clicks:
+ *  direction, then 'persist'), 'confl'):
+ *  'osc'      gold-zone oscillation (_oscData, _drawOsc): the size step's
+ *             gold zone (goldZone: the ratio-gold run around its POC, on
+ *             ZM_OSC_LW-wide levels) as of each candle, as a faint band; each
+ *             visit to it (price entering and leaving) marked at its end —
+ *             rejection (left the way it came: teal ▲ from above, red ▼
+ *             from below) or pass-through (off-white ◆); each move away
+ *             between visits as a dotted line to its furthest point; and,
+ *             over the last ZM_OSC_WIN candles, the score — visits × median
+ *             move away (ATR) × the zone's stability — right of the current
+ *             candle (any candle's on hovering the band).
  *  'tape'     the zone tape: one column per candle, its distribution as of
  *             that candle (nothing after it) as purple / orange — orange as
  *             far as a level is above half the densest, indigo as far as it's
@@ -28,26 +38,35 @@
  *             when the zone appears and ends when it dissolves, thicker the
  *             longer it has lasted (full by ZM_AGE_FULL candles). Tracks
  *             shorter than ZM_MIN_TRACK candles are left out.
- *  'size'     size vs count, as of the current bar: the volume-weighted
- *             distribution (each aVWAP counted by the volume traded since its
- *             candle) minus the equal-weight one (each aVWAP once), both as
- *             shares — a one-sided histogram right of the current candle:
- *             gold where the heavy-volume aVWAPs bunch more than
- *             the count says (size), blue where many aVWAPs sit
- *             but carry little volume (count). Their two peaks as lines across
- *             the span: gold (by size) and blue (by count).
- *             Clicks on its histogram step its view: 'diff' (the above) →
- *             'both' (the two distributions themselves on one scale —
- *             magenta where they overlap, blue where count reaches
- *             further, gold where size does) → 'map' (over time: each
- *             candle's size − count as of it, a column each, gold / blue,
- *             with today's difference beside) → 'rmap' (the ratio below
- *             over time, the same way: gold heavier, blue lighter, stronger
- *             the further from 1× and a little the more crowded, today's
- *             ratio beside) → 'diff' → 'both' → 'ratio' (the imbalance
- *             alone: size share ÷ count share — how heavy the aVWAPs at each
- *             price are against the average, without how crowded the price
- *             is) → 'diff'.
+ *  'size'     size vs count: the volume-weighted distribution (each aVWAP
+ *             counted by the volume traded since its candle) against the
+ *             equal-weight one (each aVWAP once), both as shares — gold where
+ *             the heavy-volume aVWAPs bunch more than the count says (size),
+ *             blue where many aVWAPs sit but carry little volume (count) —
+ *             as a histogram right of the current candle (as of it) beside a
+ *             map or the aVWAPs that make it.
+ *             Its views (ZM_SIZE_VIEWS, nextSizeView): three families, one
+ *             per histogram (levelClass) — a click on the histogram steps
+ *             the family — each in three modes — a click on the map /
+ *             aVWAPs across the span steps the mode: its map over time →
+ *             the aVWAPs making today's zones (_drawSizeAvwaps) → those
+ *             judged at every candle (_drawSizeAvwapsOverTime), always
+ *             with today's histogram beside. The families:
+ *             ratio ('rmap' → 'avwaps' → 'avtime': size ÷ count, gold
+ *             heavier, blue lighter, stronger the further from 1× and a
+ *             little the more crowded) → difference ('map' → 'davwaps' →
+ *             'davtime': size − count, so crowded levels count for more) →
+ *             both shapes ('bmap' → 'bavwaps' → 'bavtime': the two
+ *             distributions — pink where they share a level, gold where size
+ *             reaches further, blue where count does). In the aVWAP
+ *             views a gold level's heavier-than-average aVWAPs are drawn in
+ *             gold, a blue level's lighter ones in blue, a pink level's all.
+ *             In every view, the family's gold and blue POCs (sizePocs), their
+ *             bars lit solid on the histogram.
+ *             Shift+click (Z.levelW): wider density levels on the
+ *             histogram and its POCs — the fine ones merged into
+ *             ZM_LEVEL_ATR × ATR(14)-wide levels (regroup), a step a click,
+ *             then back; the map and the aVWAPs keep the fine levels.
  *  'confl'    confluence with the volume profile, as of the current bar: the
  *             aVWAP zones (above half the densest) and the volume profile's
  *             mounds over the same span (above half its POC's volume) as two
@@ -66,7 +85,7 @@
  *             back.
  * A further press removes it.
  */
-import { fanDensity } from './avwap_density.js';
+import { fanDensity, drawAvwapFan } from './avwap_density.js';
 
 const ZM_ORANGE      = '255,127,0';
 const ZM_INDIGO      = '116,72,255';
@@ -98,6 +117,12 @@ const ZM_SMAP_ALPHA  = [0.08, 0.6];   // …opacity weak → strongest
 const ZM_RMAP_CROWD  = 3;             // ratio map: crowding (count share) in this many opacity steps
 const ZM_RATIO_FULL  = 3;             // size, ratio view: a bar full length at 3× (or ⅓×) the average weight…
 const ZM_RATIO_MIN   = 0.05;          // …levels under this share of the most crowded left out
+const ZM_AV_ALPHA    = [0.15, 0.85];  // size, aVWAPs views: a zone's lines weak → strongest level (its ratio and crowding, as the ratio map)
+const ZM_BOTH_SHARED  = 0.5;          // size, both shapes' map / aVWAPs: a level is shared (pink) when its smaller share is at least this × its larger…
+const ZM_BOTH_MIN     = 0.05;         // …levels under this share of the largest left out
+const ZM_POC_MIN_H   = 3;             // size: the gold / blue POCs' lit histogram bars at least this tall (px), so thin levels keep them
+const ZM_LEVEL_ATR   = [0.25, 0.5]; // size: Shift+click (Z.levelW) widens its density levels to this × ATR(14), a step a click, then back to the fine ones
+const ZM_AV_MAX      = 300;           // size, aVWAPs over time: at most this many lines (long spans thinned)
 const ZM_HIST_GAP    = 6;
 const ZM_HIST_W      = 140;
 const ZM_VP_BINS     = 120;           // confl: the volume profile's levels
@@ -110,7 +135,201 @@ const ZM_LVN_ALPHA   = [0.24, 0.1];   // …band strength [zone in LVN, LVN]
 const ZM_LDIV_ALPHA  = [0.22, 0.1];  // confl, liquidity vs volume view: band strength [yellow / orange, grey]
 const ZM_STRIP_W     = 8;
 const ZM_LABEL       = 'rgba(220,220,220,0.85)';
+// Gold-zone oscillation ('osc' step, _oscData): the zone is the gold run around the ratio
+// family's gold POC on levels of the size step's ZM_LEVEL_ATR[ZM_OSC_LW - 1] ATR width…
+const ZM_OSC_LW       = 1;
+const ZM_OSC_WIN      = 60;            // …its numbers over the last this many candles…
+const ZM_OSC_BAND_ALPHA = 0.2;         // …the zone drawn as a faint gold band…
+const ZM_OSC_EXC      = 'rgba(236,232,222,0.5)';   // …each leg's furthest point a dotted off-white line…
+const ZM_OSC_EXC_MIN  = 0.25;          // …from this many ATR away…
+const ZM_OSC_PASS     = 'rgba(236,232,222,0.9)';   // …pass-throughs an off-white diamond…
+const ZM_OSC_MARK     = 4;             // …marks this big (px)…
+const ZM_OSC_GAP      = 5;             // …rejection marks this far past the candle
+// …and with a click, the Ichimoku cloud beside it (ichimokuAt: 9 / 26 / 52, shifted 26 ahead)…
+const ZM_ICHI         = [9, 26, 52, 26];   // [tenkan, kijun, senkou B, shift]
+const ZM_ICHI_UP      = '38,166,154';      // …rising cloud (span A over B) teal…
+const ZM_ICHI_DN      = '239,83,80';       // …falling red…
+const ZM_ICHI_ALPHA   = [0.1, 0.5];        // …[fill, edges]…
+const ZM_ICHI_EARLY   = 0.35;              // …× this where its windows still reach before the anchor (the first 52 + 26 − 1 bars)
+// The cost-basis Ichimoku (the click after the cloud): the ratio family's blue POC as of
+// each candle (bluePoc, on the zone's levels) as a line against the gold zone…
+const ZM_CBI_W        = 1.5;
+const ZM_CBI_ALPHA    = 0.9;
+const ZM_CBI_JUMP     = 1.5;               // …broken where it jumps more than this × ATR in one candle…
+const ZM_CBI_DOT      = 3.5;               // …its crosses through the zone as dots this big (px): up teal, down red
 const ATR_N          = 14;
+
+// The size step's views (Z.sizeView; clicks step them in this order,
+// chart.js toggleZoneTapeAt): [family (which histogram, levelClass), mode
+// (the map over time, the aVWAPs making today's zones, those over time)].
+const ZM_SIZE_VIEWS = {
+  rmap: ['ratio', 'map'], avwaps: ['ratio', 'now'], avtime: ['ratio', 'time'],
+  map: ['diff', 'map'], davwaps: ['diff', 'now'], davtime: ['diff', 'time'],
+  bmap: ['both', 'map'], bavwaps: ['both', 'now'], bavtime: ['both', 'time'],
+};
+const ZM_SIZE_LEGACY = { ratio: 'rmap', diff: 'map', both: 'bmap' };   // the removed histogram-only views
+const ZM_SIZE_KINDS = ['ratio', 'diff', 'both'], ZM_SIZE_MODES = ['map', 'now', 'time'];
+
+/** The size step's next view after a click (chart.js toggleZoneTapeAt) on
+ * part 'hist' (its histogram: the next family — ratio → difference → both
+ * shapes — in the same mode) or anywhere else on it ('span', the map / the
+ * aVWAPs: the next mode — map → today's aVWAPs → over time — in the same
+ * family). */
+export function nextSizeView(view, part) {
+  const v = ZM_SIZE_VIEWS[view] ? view : ZM_SIZE_LEGACY[view] ?? 'rmap';
+  let [kind, mode] = ZM_SIZE_VIEWS[v];
+  const step = (L, x) => L[(L.indexOf(x) + 1) % L.length];
+  if (part === 'hist') kind = step(ZM_SIZE_KINDS, kind); else mode = step(ZM_SIZE_MODES, mode);
+  return Object.keys(ZM_SIZE_VIEWS).find(k => ZM_SIZE_VIEWS[k][0] === kind && ZM_SIZE_VIEWS[k][1] === mode);
+}
+const ZM_SIDE_RGB = { size: ZM_SIZE_RGB, count: ZM_COUNT_RGB, shared: ZM_BOTH_OVERLAP_RGB };
+
+/** Shares on fine levels (lo, step; count ce, size cv) merged into levels
+ * `width` wide (whole groups of fine levels, aligned to lo; at least one):
+ * { lo, step, ce, cv }. width 0 or not finite: as they are. */
+function regroup(lo, step, ce, cv, width) {
+  const g = Number.isFinite(width) && width > 0 ? Math.max(1, Math.round(width / step)) : 1;
+  if (g === 1) return { lo, step, ce, cv };
+  const n = Math.ceil(ce.length / g), e2 = new Float32Array(n), v2 = new Float32Array(n);
+  for (let b = 0; b < ce.length; b++) { e2[Math.floor(b / g)] += ce[b]; v2[Math.floor(b / g)] += cv[b]; }
+  return { lo, step: step * g, ce: e2, cv: v2 };
+}
+
+/** A size-vs-count distribution's per-level data, from its two share
+ * arrays (count ce, size cv): r the difference cv − ce scaled to the
+ * largest |difference| (−1 … 1, m that largest); q the log ratio cv ÷ ce,
+ * full (±1) at ZM_RATIO_FULL× either way; k the count share against the
+ * most crowded level's; mm the larger of the two shares against the
+ * largest share of either; o the smaller share ÷ the larger (1: they agree). */
+function levelData(ce, cv) {
+  const n = ce.length, r = new Float32Array(n), q = new Float32Array(n), k = new Float32Array(n), mm = new Float32Array(n), o = new Float32Array(n);
+  const full = Math.log(ZM_RATIO_FULL);
+  let m = 0, cmax = 0, mx = 0;
+  for (let b = 0; b < n; b++) { m = Math.max(m, Math.abs(cv[b] - ce[b])); cmax = Math.max(cmax, ce[b]); mx = Math.max(mx, ce[b], cv[b]); }
+  for (let b = 0; b < n; b++) {
+    const c = ce[b], v = cv[b], hi = Math.max(c, v);
+    r[b] = m > 0 ? (v - c) / m : 0;
+    q[b] = c > 0 && v > 0 ? Math.max(-1, Math.min(1, Math.log(v / c) / full)) : 0;
+    k[b] = cmax > 0 ? c / cmax : 0;
+    mm[b] = mx > 0 ? hi / mx : 0;
+    o[b] = hi > 0 ? Math.min(c, v) / hi : 0;
+  }
+  return { r, q, k, mm, o, m };
+}
+
+/** A level's class in a family (X: levelData arrays, b the level): { side
+ * ('size' gold, 'count' blue, 'shared' pink), f (strength 0 … 1, quantized) },
+ * or null when it's too weak to show. 'ratio': by the log ratio past
+ * ZM_SMAP_MIN, strength by it and a little by the crowding, levels under
+ * ZM_RATIO_MIN of the most crowded out. 'diff': by the scaled difference
+ * past ZM_SMAP_MIN, strength by it. 'both' (the two shapes): shared where the
+ * smaller share is at least ZM_BOTH_SHARED of the larger (the overlap is most
+ * of the bar), else gold / blue by which reaches further; strength by the
+ * level's size (the bar's length), levels under ZM_BOTH_MIN out. */
+function levelClass(kind, X, b) {
+  const steps = v => Math.max(1, Math.round(v * ZM_SMAP_STEPS)) / ZM_SMAP_STEPS;
+  if (kind === 'ratio') {
+    const q = X.q[b], k = X.k[b];
+    if (!(k >= ZM_RATIO_MIN) || Math.abs(q) < ZM_SMAP_MIN) return null;
+    return { side: q > 0 ? 'size' : 'count', f: steps(Math.abs(q)) * (0.35 + 0.65 * Math.max(1, Math.round(Math.sqrt(k) * ZM_RMAP_CROWD)) / ZM_RMAP_CROWD) };
+  }
+  if (kind === 'diff') {
+    const r = X.r[b];
+    if (Math.abs(r) < ZM_SMAP_MIN) return null;
+    return { side: r > 0 ? 'size' : 'count', f: steps(Math.abs(r)) };
+  }
+  const mm = X.mm[b];
+  if (!(mm >= ZM_BOTH_MIN)) return null;
+  return { side: X.o[b] >= ZM_BOTH_SHARED ? 'shared' : X.r[b] > 0 ? 'size' : 'count', f: steps(mm) };
+}
+
+/** The size step's two POCs, as of the current bar, for a family (D: the
+ * size snapshot with its levelData): { size: b, count: b } — the level
+ * where the family's histogram is most gold and the one where it's most
+ * blue (or null each). Ratio: the largest |log ratio| weighted by crowding
+ * as its strength is (unquantized, so one level wins), levels under
+ * ZM_RATIO_MIN of the most crowded out. Difference: the largest |size −
+ * count|. Both shapes: each distribution's own peak — size's (gold) and
+ * count's (blue). */
+function sizePocs(kind, D) {
+  const out = { size: null, count: null };
+  if (kind === 'both') {
+    for (let b = 0; b < D.ce.length; b++) {
+      if (out.size == null || D.cv[b] > D.cv[out.size]) out.size = b;
+      if (out.count == null || D.ce[b] > D.ce[out.count]) out.count = b;
+    }
+    return out;
+  }
+  let bs = 0, bc = 0;
+  for (let b = 0; b < D.ce.length; b++) {
+    let v;
+    if (kind === 'ratio') {
+      if (!(D.k[b] >= ZM_RATIO_MIN) || Math.abs(D.q[b]) < ZM_SMAP_MIN) continue;
+      v = D.q[b] * (0.35 + 0.65 * Math.sqrt(D.k[b]));
+    } else {
+      if (Math.abs(D.r[b]) < ZM_SMAP_MIN) continue;
+      v = D.r[b];
+    }
+    if (v > bs) { bs = v; out.size = b; }
+    if (-v > bc) { bc = -v; out.count = b; }
+  }
+  return out;
+}
+
+/** The Ichimoku cloud at bar t from highs H and lows L, using data up to
+ * bar t − shift only (so it's drawn up to shift bars past the last one): {
+ * a (senkou span A: the average of the tenkan and kijun — the midpoints of
+ * the last 9 and 26 bars' ranges — shift bars earlier), b (span B: the
+ * 52-bar midpoint then) }, or null before there are enough bars. */
+function ichimokuAt(H, L, t, last) {
+  const [nt, nk, nb, sh] = ZM_ICHI, end = t - sh;
+  if (end < nb - 1 || end > last) return null;
+  const mid = n => { let hi = -Infinity, lo = Infinity; for (let j = end - n + 1; j <= end; j++) { hi = Math.max(hi, H[j]); lo = Math.min(lo, L[j]); } return (hi + lo) / 2; };
+  return { a: (mid(nt) + mid(nk)) / 2, b: mid(nb) };
+}
+
+/** The blue POC of a size row (levelData arrays with lo, step): the middle
+ * of its most blue level by the ratio (the log ratio weighted by crowding,
+ * as sizePocs's) — the recent, light crowd's cost basis — or null. */
+function bluePoc(R) {
+  let best = -1, bv = 0;
+  for (let b = 0; b < R.q.length; b++) {
+    if (!(R.k[b] >= ZM_RATIO_MIN) || R.q[b] > -ZM_SMAP_MIN) continue;
+    const v = -R.q[b] * (0.35 + 0.65 * Math.sqrt(R.k[b]));
+    if (v > bv) { bv = v; best = b; }
+  }
+  return best < 0 ? null : R.lo + (best + 0.5) * R.step;
+}
+
+/** The gold zone of a size row (levelData arrays with lo, step): the run of
+ * ratio-gold levels around the most gold one (as sizePocs's ratio POC: the
+ * log ratio weighted by crowding) — { lo, hi } in price — or null without one. */
+function goldZone(R) {
+  let best = -1, bv = 0;
+  for (let b = 0; b < R.q.length; b++) {
+    if (!(R.k[b] >= ZM_RATIO_MIN) || R.q[b] < ZM_SMAP_MIN) continue;
+    const v = R.q[b] * (0.35 + 0.65 * Math.sqrt(R.k[b]));
+    if (v > bv) { bv = v; best = b; }
+  }
+  if (best < 0) return null;
+  const gold = b => levelClass('ratio', R, b)?.side === 'size';
+  let b0 = best, b1 = best;
+  while (b0 > 0 && gold(b0 - 1)) b0--;
+  while (b1 < R.q.length - 1 && gold(b1 + 1)) b1++;
+  return { lo: R.lo + b0 * R.step, hi: R.lo + (b1 + 1) * R.step };
+}
+
+/** The size step's aVWAPs views: a line's style on level b of X (levelData
+ * arrays) in a family, with weight w (the volume since its candle) against
+ * the mean weight M — an rgba() string: gold for a heavier-than-average
+ * aVWAP on a gold level, blue for a lighter one on a blue level, pink for
+ * any on a shared level, stronger the stronger the level; else null (left out). */
+function zoneLineStyle(kind, X, b, w, M) {
+  const c = levelClass(kind, X, b);
+  if (!c) return null;
+  if (c.side === 'size' ? !(w > M) : c.side === 'count' ? !(w < M) : false) return null;
+  return `rgba(${ZM_SIDE_RGB[c.side]},${(ZM_AV_ALPHA[0] + (ZM_AV_ALPHA[1] - ZM_AV_ALPHA[0]) * c.f).toFixed(3)})`;
+}
 
 /** Runs of levels above half the densest in a dens array: [[b0, b1, peak]]. */
 function mounds(d, max) {
@@ -159,16 +378,34 @@ export class ZoneMapPrimitive {
 
   /** The entry id of the tape at chart-local (x, y) as last drawn — inside
    * its span, within the nearest candle's distribution — or null. */
-  hitTest(x, y) {
-    for (const g of this._clickGeo ?? []) if (x >= g.x0 - 4 && x <= g.x1 + 4 && y >= g.y0 && y <= g.y1) return g.id;
-    const G = this._tapeGeo;
-    if (!G || !this._chart || !this._series) return null;
-    const i = Math.round(this._chart.timeScale().coordinateToLogical(x) ?? NaN);
-    if (!(i >= G.a && i <= G.top)) return null;
-    const R = G.rows[i - G.a];
-    if (!R) return null;
-    const p = this._series.coordinateToPrice(y);
-    return p != null && p >= R.lo + R.b0 * R.step && p <= R.lo + (R.b1 + 1) * R.step ? G.id : null;
+  hitTest(x, y) { return this.hitPart(x, y)?.id ?? null; }
+
+  /** What's at chart-local (x, y) as last drawn: { id, part } — part 'hist'
+   * (the size step's histogram), 'box' (another click target), 'span' (the
+   * size step's map / aVWAPs: inside its span, within the nearest candle's
+   * distribution) or 'tape' — or null. */
+  hitPart(x, y) {
+    for (const g of this._clickGeo ?? []) if (x >= g.x0 - 4 && x <= g.x1 + 4 && y >= g.y0 && y <= g.y1) return { id: g.id, part: g.size ? 'hist' : 'box' };
+    if (!this._chart || !this._series) return null;
+    const within = G => {
+      const i = Math.round(this._chart.timeScale().coordinateToLogical(x) ?? NaN);
+      if (!(i >= G.a && i <= G.top)) return false;
+      const R = G.rows[i - G.a];
+      if (!R) return false;
+      const p = this._series.coordinateToPrice(y);
+      return p != null && p >= R.lo + R.b0 * R.step && p <= R.lo + (R.b1 + 1) * R.step;
+    };
+    for (const G of [...(this._sizeGeos ?? [])].reverse()) if (within(G)) return { id: G.id, part: 'span' };
+    // The osc step: on the gold band (or the cloud, when shown) at the nearest candle.
+    const O = this._oscGeo;
+    if (O) {
+      const t = Math.round(this._chart.timeScale().coordinateToLogical(x) ?? NaN), p = this._series.coordinateToPrice(y);
+      if (t >= O.a && p != null) {
+        const z = t <= O.top ? O.O.zones[t - O.a] : null, c = O.ichi ? ichimokuAt(O.H, O.L, t, O.top) : null;
+        if ((z && p >= z.lo && p <= z.hi) || (c && p >= Math.min(c.a, c.b) && p <= Math.max(c.a, c.b))) return { id: O.id, part: 'osc' };
+      }
+    }
+    return this._tapeGeo && within(this._tapeGeo) ? { id: this._tapeGeo.id, part: 'tape' } : null;
   }
 
   /** A hover tooltip for the size step's histogram at chart-local (x, y):
@@ -176,38 +413,58 @@ export class ZoneMapPrimitive {
    * or null if not over one. */
   tooltipAt(x, y) {
     const g = (this._clickGeo ?? []).find(g => g.size && x >= g.x0 - 4 && x <= g.x1 + 4 && y >= g.y0 && y <= g.y1);
-    if (!g || !this._series) return null;
-    const { D, view } = g.size, p = this._series.coordinateToPrice(y);
+    if (!g) return this._oscTooltipAt(x, y);
+    if (!this._series) return null;
+    const { D, view, kind } = g.size, p = this._series.coordinateToPrice(y);
     const b = p == null ? -1 : Math.floor((p - D.lo) / D.step);
     const pct = v => `${(v * 100).toFixed(1)}%`;
     let here = '';
     if (b >= 0 && b < D.ce.length && (D.ce[b] > 0 || D.cv[b] > 0)) {
       const c = D.ce[b], v = D.cv[b];
       const share = `${pct(c)} of the aVWAPs, ${pct(v)} of the shares`;
-      if (view === 'ratio' || view === 'rmap') {
+      if (kind === 'ratio') {
         const r = c > 0 ? v / c : Infinity;
         here = `${p.toFixed(2)}: ${Number.isFinite(r) ? r.toFixed(2) + '×' : '—'} — ` +
           (r > 1 ? 'heavier than average (older money)' : r < 1 ? 'lighter than average (newer crowd)' : 'average') + ` · ${share}`;
+      } else if (kind === 'both') {
+        const C = levelClass('both', D, b);
+        here = `${p.toFixed(2)}: ${share} — ` + (!C ? 'thin' : C.side === 'shared' ? 'shared: count and size agree (pink)'
+          : C.side === 'size' ? 'size reaches further (heavy money)' : 'count reaches further (a light crowd)');
       } else {
         const d = v - c;
         here = `${p.toFixed(2)}: ${d >= 0 ? '+' : '−'}${(Math.abs(d) * 100).toFixed(2)} pts — ` +
           (d > 0 ? 'more shares than aVWAPs (heavy)' : d < 0 ? 'more aVWAPs than shares (light)' : 'even') + ` · ${share}`;
       }
     }
+    const lines = {
+      now: 'Its aVWAPs making today\'s zones: on gold levels the heavier-than-average ones, on blue the lighter ones, on pink all of them — each from its candle to now.',
+      time: 'Its aVWAPs judged at every candle, as the map is — blue while young or on a light level, gold once heavy on a heavy one, pink on a shared one.',
+    };
     const what = {
       rmap: 'Ratio map — size ÷ count as of each candle: gold where the aVWAPs at a price were heavier than average, blue lighter.',
       map: 'Difference map — size − count as of each candle: gold where the shares bunched more than the aVWAPs, blue the reverse.',
-      diff: 'Difference — size share − count share today: gold heavy money, blue the light crowd, weighted by how crowded.',
-      both: 'Both shapes — count (every aVWAP once) and size (each aVWAP by the volume since its candle), on one scale: magenta where they overlap, blue where count reaches further (more aVWAPs than shares: a light crowd), gold where size does (more shares than aVWAPs: heavy money).',
-      ratio: 'Imbalance — size ÷ count today: how heavy the aVWAPs at each price are against the average, regardless of crowding.',
-    }[view] ?? '';
-    // The both-shapes view waits longer (ZM_TIP_LONG_MS) — it's read by eye first.
-    return { text: [what, here, 'Click to change view.'].filter(Boolean).join('\n'), ms: view === 'both' ? ZM_TIP_LONG_MS : null };
+      bmap: 'Both-shapes map — count (every aVWAP once) and size (each by the volume since its candle) as of each candle: pink where they share a level, gold where size reaches further (heavy money), blue where count does (a light crowd).',
+    };
+    const fam = { ratio: 'Ratio (size ÷ count)', diff: 'Difference (size − count)', both: 'Both shapes (pink / gold / blue)' }[kind];
+    const mode = ZM_SIZE_VIEWS[view]?.[1];
+    const head = mode === 'map' ? what[view] : `${fam} — ${lines[mode] ?? ''}`;
+    // What the histogram's bars encode, by family.
+    const enc = {
+      ratio: 'Bar length: how far the aVWAPs at the price are from average weight (size ÷ count, full at 3× or ⅓×). Brightness: how crowded the price is (its share of the aVWAPs), so thin levels fade. Gold heavier, blue lighter.',
+      diff: 'Bar length: size share − count share (full at the largest either way). Brightness: the same difference again, so the biggest stand out. Gold more shares than aVWAPs, blue the reverse.',
+      both: 'Bar length: each distribution\'s share at the price, on one scale (count and size from the same baseline). Brightness: only which part it is — magenta where the two overlap, fainter blue / gold for the longer one\'s excess.',
+    }[kind];
+    // The both-shapes views wait longer (ZM_TIP_LONG_MS) — they're read by eye first.
+    const lvl = D.lw ? `Levels: ${ZM_LEVEL_ATR[D.lw - 1]} ATR wide (Shift+click: ${D.lw < ZM_LEVEL_ATR.length ? `${ZM_LEVEL_ATR[D.lw]} ATR` : 'the fine levels'}).`
+      : `Levels: fine (Shift+click: ${ZM_LEVEL_ATR[0]} ATR wide).`;
+    return { text: [head, enc, lvl, here, 'Click here: the next histogram (ratio → difference → pink / gold / blue). Click the map or aVWAPs: the next view (map → today\'s aVWAPs → over time).'].filter(Boolean).join('\n'), ms: kind === 'both' ? ZM_TIP_LONG_MS : null };
   }
 
   _draw(target) {
     this._tapeGeo = null;
     this._clickGeo = [];
+    this._sizeGeos = [];
+    this._oscGeo = null;
     const e = this._cm._engine, list = this._cm._zoneMapList ?? [];
     if (!e || !this._chart || !this._series) return;
     for (const Z of list) {
@@ -215,6 +472,7 @@ export class ZoneMapPrimitive {
       else if (Z.step === 'persist') this._drawPersist(target, e, Z);
       else if (Z.step === 'size') this._drawSize(target, e, Z);
       else if (Z.step === 'confl') this._drawConfl(target, e, Z);
+      else if (Z.step === 'osc') this._drawOsc(target, e, Z);
     }
   }
 
@@ -324,60 +582,77 @@ export class ZoneMapPrimitive {
   }
 
   _snapFor(e, Z, kind, make) {
-    const key = `${kind}|${Z.a}|${Z.top}`;
-    let s = this._snap.get(Z.id);
-    if (!s || s.key !== key || s.engine !== e) this._snap.set(Z.id, s = { key, engine: e, data: make() });
+    const key = `${Z.a}|${Z.top}`, slot = `${Z.id}|${kind}`;   // one per entry and kind (the size step keeps two widths)
+    let s = this._snap.get(slot);
+    if (!s || s.key !== key || s.engine !== e) this._snap.set(slot, s = { key, engine: e, data: make() });
     return s.data;
   }
 
   _drawSize(target, e, Z) {
-    const D = this._snapFor(e, Z, 'size', () => {
+    // Two snapshots: the fine levels (D) for the aVWAPs and the map, and the
+    // chosen width's (H, Shift+click, ZM_LEVEL_ATR) for the histogram and its
+    // POCs only — wide levels would make the lines coarse and choppy.
+    const lw = Z.levelW ?? 0;
+    const snap = lw => this._snapFor(e, Z, `size${lw}`, () => {
       const Pe = fanDensity(e, Z.a, Z.top, true, false), Pv = fanDensity(e, Z.a, Z.top, false, false);
       if (!Pe || !Pv || !(Pe.sum > 0) || !(Pv.sum > 0)) return null;
-      const ce = Pe.dens.map(x => x / Pe.sum), cv = Pv.dens.map(x => x / Pv.sum);   // each as shares
+      // Each as shares, on levels of the chosen width.
+      const G = regroup(Pe.lo, Pe.step, Pe.dens.map(x => x / Pe.sum), Pv.dens.map(x => x / Pv.sum), this._levelWidth(e, Z.top, lw));
+      const ce = Array.from(G.ce), cv = Array.from(G.cv);
       const diff = cv.map((x, b) => x - ce[b]);
       let m = 0, mx = 0;
       for (let b = 0; b < diff.length; b++) { m = Math.max(m, Math.abs(diff[b])); mx = Math.max(mx, ce[b], cv[b]); }
-      return { lo: Pe.lo, step: Pe.step, diff, m, ce, cv, mx, pe: Pe.peak, pv: Pv.peak };
+      // The mean weight (volume since its candle) over the aVWAPs, for the aVWAPs views.
+      const cv0 = e._cumVol, vol0 = c => (c > 0 ? cv0[c - 1] : 0);
+      let ws = 0, wn = 0;
+      for (let c = Z.a; c <= Z.top; c++) { const w = cv0[Z.top] - vol0(c); if (w > 0) { ws += w; wn++; } }
+      return { lo: G.lo, step: G.step, diff, m, ce, cv, mx, wMean: wn ? ws / wn : 0, lw, ...levelData(ce, cv) };
     });
-    if (!D || !(D.m > 0)) return;
+    const D = snap(0), H = lw ? snap(lw) : D;
+    if (!D || !(D.m > 0) || !H || !(H.m > 0)) return;
     const ts = this._chart.timeScale(), yOf = p => this._series.priceToCoordinate(p);
-    const x0 = Math.max(0, ts.logicalToCoordinate(Z.a) ?? 0), xr = ts.logicalToCoordinate(Z.top);
+    const xr = ts.logicalToCoordinate(Z.top);
     if (xr == null) return;
     const xs = xr + ZM_HIST_GAP + ts.options().barSpacing;
     const W = Math.max(24, Math.min(ZM_HIST_W, ts.width() - xs - 40));
-    // The difference / ratio histograms: one-sided from xs, the color alone
-    // telling gold (heavier) from blue (lighter) — a level is only ever one.
-    const view = Z.sizeView ?? 'rmap';   // opens on the ratio over-time map
+    // The view: its family (which histogram) and its mode (the map over time,
+    // the aVWAPs making today's zones, or those judged at every candle).
+    const view = ZM_SIZE_VIEWS[Z.sizeView] ? Z.sizeView : ZM_SIZE_LEGACY[Z.sizeView] ?? 'rmap';   // opens on the ratio over-time map
+    const [kind, mode] = ZM_SIZE_VIEWS[view];
     // For hitTest (a click steps the view): the histogram's box, drawn or not.
-    const yT = yOf(D.lo + D.diff.length * D.step), yB = yOf(D.lo);
-    if (yT != null && yB != null) this._clickGeo.push({ id: Z.id, x0: xs, x1: xs + W, y0: Math.min(yT, yB), y1: Math.max(yT, yB), size: { D, view } });
+    const yT = yOf(H.lo + H.diff.length * H.step), yB = yOf(H.lo);
+    if (yT != null && yB != null) this._clickGeo.push({ id: Z.id, x0: xs, x1: xs + W, y0: Math.min(yT, yB), y1: Math.max(yT, yB), size: { D: H, view, kind } });
+    // …and the map / aVWAPs across the span (a click there steps the mode).
+    this._sizeGeos.push({ id: Z.id, a: Z.a, top: Z.top, rows: this._sizeRows(e, Z.a, Z.top) });
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
+      if (mode === 'map') this._drawSizeMap(ctx, e, Z, kind);
+      else if (mode === 'now') this._drawSizeAvwaps(ctx, e, Z, D, kind);
+      else this._drawSizeAvwapsOverTime(ctx, e, Z, kind);
+      // Today's histogram of the family, beside the current candle.
       const row = b => {
-        const ya = yOf(D.lo + (b + 1) * D.step), yb = yOf(D.lo + b * D.step);
+        const ya = yOf(H.lo + (b + 1) * H.step), yb = yOf(H.lo + b * H.step);
         if (ya == null || yb == null) return null;
         const a = Math.round(ya);
         return [a, Math.max(a + 1, Math.round(yb))];
       };
-      if (view === 'diff') {
+      if (kind === 'diff') {
         // Size minus count: gold where the shares bunch more than the
         // aVWAPs do, blue where the aVWAPs bunch more than the shares.
-        for (let b = 0; b < D.diff.length; b++) {
-          const r = D.diff[b] / D.m;
+        for (let b = 0; b < H.diff.length; b++) {
+          const r = H.diff[b] / H.m;
           if (Math.abs(r) < 0.02) continue;
           const R = row(b);
           if (!R) continue;
-          const len = Math.abs(r) * W;
           ctx.fillStyle = `rgba(${r > 0 ? ZM_SIZE_RGB : ZM_COUNT_RGB},${(0.25 + 0.6 * Math.abs(r)).toFixed(3)})`;
-          ctx.fillRect(xs, R[0], len, R[1] - R[0]);
+          ctx.fillRect(xs, R[0], Math.abs(r) * W, R[1] - R[0]);
         }
-      } else if (view === 'both') {
+      } else if (kind === 'both') {
         // The two distributions themselves, one scale, both bars from xs:
         // where they overlap (the shorter one's length) magenta; the longer
         // one's excess blue if it's count, gold if it's size.
-        for (let b = 0; b < D.ce.length; b++) {
-          const lc = D.ce[b] / D.mx * W, lv = D.cv[b] / D.mx * W;
+        for (let b = 0; b < H.ce.length; b++) {
+          const lc = H.ce[b] / H.mx * W, lv = H.cv[b] / H.mx * W;
           if (Math.max(lc, lv) < 0.5) continue;
           const R = row(b);
           if (!R) continue;
@@ -386,9 +661,8 @@ export class ZoneMapPrimitive {
           if (lc > lv) { ctx.fillStyle = `rgba(${ZM_BOTH_COUNT_RGB},${ZM_BOTH_ALPHA[1]})`; ctx.fillRect(xs + lo, R[0], lc - lo, h); }
           else if (lv > lc) { ctx.fillStyle = `rgba(${ZM_BOTH_SIZE_RGB},${ZM_BOTH_ALPHA[2]})`; ctx.fillRect(xs + lo, R[0], lv - lo, h); }
         }
-      } else if (view === 'ratio' || view === 'rmap') {
-        if (view === 'rmap') this._drawSizeMap(ctx, e, Z, true);   // the ratio over time, today's ratio beside
-        // The imbalance alone: size share ÷ count share at each price — the
+      } else {
+        // The imbalance: size share ÷ count share at each price — the
         // average weight of the aVWAPs there against the average overall
         // (the difference is count share × (this − 1): this without the
         // crowding). Log scale, one-sided: gold where the
@@ -397,99 +671,183 @@ export class ZoneMapPrimitive {
         // Opacity by the count share, so thin levels fade; levels under
         // ZM_RATIO_MIN of the most crowded left out (their ratio is noise).
         let cmax = 0;
-        for (const x of D.ce) cmax = Math.max(cmax, x);
+        for (const x of H.ce) cmax = Math.max(cmax, x);
         const full = Math.log(ZM_RATIO_FULL);
-        for (let b = 0; b < D.ce.length; b++) {
-          const k = D.ce[b] / cmax;
+        for (let b = 0; b < H.ce.length; b++) {
+          const k = H.ce[b] / cmax;
           if (!(k >= ZM_RATIO_MIN)) continue;
           const R = row(b);
           if (!R) continue;
-          const r = Math.max(-1, Math.min(1, Math.log(D.cv[b] / D.ce[b]) / full)), len = Math.abs(r) * W;
+          const r = Math.max(-1, Math.min(1, Math.log(H.cv[b] / H.ce[b]) / full)), len = Math.abs(r) * W;
           if (len < 0.5) continue;
           ctx.fillStyle = `rgba(${r > 0 ? ZM_SIZE_RGB : ZM_COUNT_RGB},${(0.2 + 0.7 * Math.sqrt(k)).toFixed(3)})`;
           ctx.fillRect(xs, R[0], len, R[1] - R[0]);
         }
-      } else {
-        // Over time: every candle's size − count as of that candle, a column
-        // each (gold heavier, blue lighter), with today's difference beside.
-        this._drawSizeMap(ctx, e, Z);
-        for (let b = 0; b < D.diff.length; b++) {
-          const r = D.diff[b] / D.m;
-          if (Math.abs(r) < 0.02) continue;
-          const R = row(b);
-          if (!R) continue;
-          const len = Math.abs(r) * W;
-          ctx.fillStyle = `rgba(${r > 0 ? ZM_SIZE_RGB : ZM_COUNT_RGB},${(0.25 + 0.6 * Math.abs(r)).toFixed(3)})`;
-          ctx.fillRect(xs, R[0], len, R[1] - R[0]);
-        }
       }
+      this._drawSizePocs(ctx, Z, H, kind, xs, W);
       ctx.restore();
     });
   }
 
-  /** Size − count per candle as of it (no lookahead), cached per anchor and
+  /** The family's gold and blue POCs (sizePocs): each its one bar on
+   * the histogram lit solid at its own length (at least ZM_POC_MIN_H px
+   * tall), so it reads as a single clear level. Both on one level: that bar
+   * split lengthwise, gold then blue. */
+  _drawSizePocs(ctx, Z, D, kind, xs, W) {
+    const P = sizePocs(kind, D), yOf = p => this._series.priceToCoordinate(p);
+    const full = Math.log(ZM_RATIO_FULL);
+    // A level's bar length in the family's histogram (as drawn above), for its side.
+    const lenOf = (b, side) => kind === 'both' ? (side === 'size' ? D.cv[b] : D.ce[b]) / D.mx * W
+      : kind === 'diff' ? Math.abs(D.diff[b] / D.m) * W
+      : Math.abs(Math.max(-1, Math.min(1, Math.log(D.cv[b] / D.ce[b]) / full))) * W;
+    const sides = ['size', 'count'].filter(k => P[k] != null);
+    const bars = new Map();   // level → its sides
+    for (const side of sides) bars.set(P[side], [...(bars.get(P[side]) ?? []), side]);
+    for (const [b, ss] of bars) {
+      const ya = yOf(D.lo + (b + 1) * D.step), yb = yOf(D.lo + b * D.step);
+      if (ya == null || yb == null) continue;
+      const h = Math.max(ZM_POC_MIN_H, yb - ya), y = Math.round((ya + yb) / 2 - h / 2);
+      const L = Math.max(3 * ss.length, ...ss.map(sd => lenOf(b, sd))), seg = L / ss.length;
+      ss.forEach((sd, j) => {
+        ctx.fillStyle = `rgba(${sd === 'size' ? ZM_SIZE_RGB : ZM_COUNT_RGB},1)`;
+        ctx.fillRect(Math.round(xs + j * seg), y, Math.round(xs + (j + 1) * seg) - Math.round(xs + j * seg), Math.round(h));
+      });
+    }
+  }
+
+  /** The size step's aVWAPs view for a family (kind — the map's
+   * histogram: 'ratio', 'diff' or 'both'): the aVWAPs that make today's
+   * zones, each drawn from its candle to now. A level is gold, blue or (both
+   * shapes) pink as that family's histogram beside it draws it (levelClass).
+   * Of the aVWAPs ending on a gold level, only the ones heavier than the
+   * average aVWAP (more volume since their candle) are drawn, in gold —
+   * those are what pull the level gold; the lighter ones there dilute it. Of
+   * those on a blue level, only the lighter ones, in blue. On a pink
+   * (shared) level, all of them, in pink: count and size agree there, so
+   * every aVWAP makes it. The rest are left out. Each line's strength is its
+   * level's, so the strongest zones' aVWAPs stand out; their slopes show
+   * which way each zone's cost basis is moving. */
+  _drawSizeAvwaps(ctx, e, Z, D, kind) {
+    if (!(D.wMean > 0)) return;
+    const cv = e._cumVol;
+    const styleKey = (end, c) => {
+      const b = Math.floor((end - D.lo) / D.step);
+      if (!(b >= 0 && b < D.ce.length)) return null;
+      return zoneLineStyle(kind, D, b, cv[Z.top] - (c > 0 ? cv[c - 1] : 0), D.wMean);
+    };
+    drawAvwapFan(ctx, this._chart, this._series, e, Z.top, [{ from: Z.a, hide: (end, c) => styleKey(end, c) == null }], undefined,
+      { styleOf: styleKey });
+  }
+
+  /** The size step's aVWAPs over time for a family (kind, as
+   * _drawSizeAvwaps): the same test, made at every candle as the map makes
+   * its columns — each aVWAP, at each candle, against that candle's
+   * distribution (_sizeRows: its level's class in the family) and that
+   * candle's mean weight (the volume since each candle, averaged over the
+   * aVWAPs then). So a line is blue while it's young or sits on a light
+   * level, turns gold once it has aged into a heavy one (pink while on a
+   * shared level), and is left out where it's none: the lines agree with
+   * the map, and a line turning gold shows when that cost basis became the
+   * heavy money. Long spans thinned to ZM_AV_MAX lines; only the candles on
+   * screen are drawn. */
+  _drawSizeAvwapsOverTime(ctx, e, Z, kind) {
+    const rows = this._sizeRows(e, Z.a, Z.top), ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    const cv = e._cumVol, cp = e._cumPV, vol0 = c => (c > 0 ? cv[c - 1] : 0), pv0 = c => (c > 0 ? cp[c - 1] : 0);
+    const xFrom = Math.max(Z.a, Math.floor(range.from) - 1), xTo = Math.min(Z.top, Math.ceil(range.to) + 1);
+    if (xTo < xFrom) return;
+    // Each candle's mean weight: the average over c = a … j of cv[j] − vol0(c),
+    // from a running sum of vol0.
+    const M = new Float64Array(Z.top - Z.a + 1);
+    let s0 = 0;
+    for (let j = Z.a; j <= Z.top; j++) { s0 += vol0(j); const n = j - Z.a + 1; M[j - Z.a] = cv[j] - s0 / n; }
+    const paths = new Map(), pathFor = k => paths.get(k) ?? paths.set(k, new Path2D()).get(k);
+    const stride = Math.max(1, Math.ceil((Z.top - Z.a + 1) / ZM_AV_MAX));
+    for (let c = Z.a; c <= Z.top; c += stride) {
+      let prev = null, prevKey = null;   // the last point, and the style its segment was in
+      for (let j = Math.max(c, xFrom); j <= xTo; j++) {
+        const w = cv[j] - vol0(c);
+        if (!(w > 0)) continue;
+        const p = (cp[j] - pv0(c)) / w;
+        const x = ts.logicalToCoordinate(j), y = this._series.priceToCoordinate(p);
+        if (x == null || y == null) { prev = null; continue; }
+        const R = rows[j - Z.a];
+        let key = null;
+        if (R) {
+          const b = Math.floor((p - R.lo) / R.step);
+          if (b >= 0 && b < R.q.length) key = zoneLineStyle(kind, R, b, w, M[j - Z.a]);
+        }
+        // A segment takes the style of the candle it ends on.
+        if (key && prev) { const P = pathFor(key); if (prevKey !== key || !prev.on) P.moveTo(prev.x, prev.y); P.lineTo(x, y); }
+        prev = { x, y, on: !!key && !!prev };
+        prevKey = key;
+      }
+    }
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (const [style, path] of paths) { ctx.strokeStyle = style; ctx.stroke(path); }
+    ctx.restore();
+  }
+
+  /** Size vs count per candle as of it (no lookahead), cached per anchor and
    * extended as replay advances: each row the difference of the
    * volume-weighted and equal-weight shares, scaled by that row's largest
-   * |difference| (−1 … 1), over the levels either distribution reaches. */
-  _sizeRows(e, a, top) {
+   * |difference| (r, −1 … 1), with the level data the three families read
+   * (levelData: q, k, mm, o), over the levels either distribution reaches. */
+  _sizeRows(e, a, top, lw = 0) {
     let T = this._sizeTape;
-    if (!T || T.a !== a || T.engine !== e || T.bars !== e._bars) T = this._sizeTape = { a, engine: e, bars: e._bars, rows: [] };
-    for (let t = a + T.rows.length; t <= top; t++) {
+    if (!T || T.a !== a || T.engine !== e || T.bars !== e._bars || !T.v3) T = this._sizeTape = { a, engine: e, bars: e._bars, raw: [], der: new Map(), v3: true };
+    // The fine shares per candle, once; each level width's rows derived from them.
+    for (let t = a + T.raw.length; t <= top; t++) {
       const Pe = fanDensity(e, a, t, true, false), Pv = fanDensity(e, a, t, false, false);
-      if (!Pe || !Pv || !(Pe.sum > 0) || !(Pv.sum > 0)) { T.rows.push(null); continue; }
-      const n = Pe.dens.length, r = new Float32Array(n);
-      let m = 0, cm = 0;
-      for (let b = 0; b < n; b++) {
-        r[b] = Pv.dens[b] / Pv.sum - Pe.dens[b] / Pe.sum;
-        m = Math.max(m, Math.abs(r[b]));
-        cm = Math.max(cm, Pe.dens[b] / Pe.sum, Pv.dens[b] / Pv.sum);
-      }
-      if (!(m > 0)) { T.rows.push(null); continue; }
-      for (let b = 0; b < n; b++) r[b] /= m;
-      const on = b => Math.max(Pe.dens[b] / Pe.sum, Pv.dens[b] / Pv.sum) >= 0.01 * cm;
+      T.raw.push(!Pe || !Pv || !(Pe.sum > 0) || !(Pv.sum > 0) ? null
+        : { t, lo: Pe.lo, step: Pe.step, ce: Float32Array.from(Pe.dens, x => x / Pe.sum), cv: Float32Array.from(Pv.dens, x => x / Pv.sum) });
+    }
+    let rows = T.der.get(lw);
+    if (!rows) T.der.set(lw, rows = []);
+    for (let i = rows.length; i < T.raw.length; i++) {
+      const F = T.raw[i];
+      if (!F) { rows.push(null); continue; }
+      const G = regroup(F.lo, F.step, F.ce, F.cv, this._levelWidth(e, F.t, lw));
+      const L = levelData(G.ce, G.cv);
+      if (!(L.m > 0)) { rows.push(null); continue; }
+      const n = G.ce.length, on = b => L.mm[b] >= 0.01;
       let b0 = 0, b1 = n - 1;
       while (b0 < n && !on(b0)) b0++;
       while (b1 > b0 && !on(b1)) b1--;
-      // The ratio map's data: log(size share ÷ count share), full (±1) at
-      // ZM_RATIO_FULL× either way, and each level's count share against the
-      // most crowded (k) — under ZM_RATIO_MIN its ratio is noise.
-      const q = new Float32Array(n), k = new Float32Array(n), full = Math.log(ZM_RATIO_FULL);
-      let ce = 0;
-      for (let b = 0; b < n; b++) ce = Math.max(ce, Pe.dens[b]);
-      for (let b = 0; b < n; b++) {
-        k[b] = ce > 0 ? Pe.dens[b] / ce : 0;
-        const c = Pe.dens[b] / Pe.sum, v = Pv.dens[b] / Pv.sum;
-        q[b] = c > 0 && v > 0 ? Math.max(-1, Math.min(1, Math.log(v / c) / full)) : 0;
-      }
-      T.rows.push({ lo: Pe.lo, step: Pe.step, r, q, k, b0, b1 });
+      rows.push({ lo: G.lo, step: G.step, ...L, b0, b1 });
     }
-    return T.rows;
+    return rows;
   }
 
-  /** The size step's over-time view: a column per candle, each level gold
-   * (size share above count share — heavier, older money) or blue (lighter,
-   * newer), stronger the larger its difference in that column; runs of the
-   * same quantized tone merged. Levels under ZM_SMAP_MIN left out. */
-  _drawSizeMap(ctx, e, Z, ratio = false) {
+  /** The size step's level width at candle t for width step lw (Shift+click,
+   * ZM_LEVEL_ATR): that × ATR(14) as of t, or 0 (the fine levels). */
+  _levelWidth(e, t, lw) {
+    if (!lw) return 0;
+    const atr = e._getAtr(ATR_N)[t];
+    return Number.isFinite(atr) && atr > 0 ? ZM_LEVEL_ATR[Math.min(lw, ZM_LEVEL_ATR.length) - 1] * atr : 0;
+  }
+
+  /** A Shift+click on a size step (its histogram or its map / aVWAPs):
+   * entry id, or null — chart.js steps its level width. */
+  sizeHitAt(x, y) {
+    const h = this.hitPart(x, y);
+    return h && (h.part === 'hist' || h.part === 'span') ? h.id : null;
+  }
+
+  /** The size step's over-time map for a family (kind, see levelClass): a
+   * column per candle, each level in its class color as of that candle —
+   * ratio / difference: gold (heavier, older money) or blue (lighter,
+   * newer); both shapes: pink where count and size share the level, gold
+   * where size reaches further, blue where count does — stronger the
+   * stronger the level in that column; runs of the same quantized tone
+   * merged, weak levels left out. */
+  _drawSizeMap(ctx, e, Z, kind) {
     const rows = this._sizeRows(e, Z.a, Z.top), ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
     if (!range) return;
     const yOf = p => this._series.priceToCoordinate(p), half = ts.options().barSpacing / 2;
     const from = Math.max(Z.a, Math.floor(range.from) - 1), to = Math.min(Z.top, Math.ceil(range.to) + 1);
-    // Difference: tone by the scaled difference. Ratio (ratio = true): tone
-    // by the log ratio, opacity also by how crowded the level is (in
-    // ZM_RMAP_CROWD steps), levels under ZM_RATIO_MIN of the most crowded out.
-    const tone = ratio
-      ? (R, b) => {
-          if (!(R.k[b] >= ZM_RATIO_MIN) || Math.abs(R.q[b]) < ZM_SMAP_MIN) return 0;
-          const d = Math.sign(R.q[b]) * Math.max(1, Math.round(Math.abs(R.q[b]) * ZM_SMAP_STEPS));
-          return d * 10 + Math.max(1, Math.round(Math.sqrt(R.k[b]) * ZM_RMAP_CROWD)) * Math.sign(d);
-        }
-      : (R, b) => (Math.abs(R.r[b]) < ZM_SMAP_MIN ? 0 : Math.sign(R.r[b]) * Math.max(1, Math.round(Math.abs(R.r[b]) * ZM_SMAP_STEPS)));
-    const alpha = k => {
-      const f = ratio ? Math.trunc(Math.abs(k) / 10) / ZM_SMAP_STEPS * (0.35 + 0.65 * (Math.abs(k) % 10) / ZM_RMAP_CROWD)
-        : Math.abs(k) / ZM_SMAP_STEPS;
-      return (ZM_SMAP_ALPHA[0] + (ZM_SMAP_ALPHA[1] - ZM_SMAP_ALPHA[0]) * f).toFixed(3);
-    };
+    const tone = (R, b) => { const c = levelClass(kind, R, b); return c ? `${c.side}|${c.f.toFixed(3)}` : null; };
     for (let i = from; i <= to; i++) {
       const R = rows[i - Z.a], x = ts.logicalToCoordinate(i);
       if (!R || x == null) continue;
@@ -498,16 +856,255 @@ export class ZoneMapPrimitive {
         const k = tone(R, b);
         let e2 = b;
         while (e2 + 1 <= R.b1 && tone(R, e2 + 1) === k) e2++;
-        if (k !== 0) {
+        if (k) {
           const ya = yOf(R.lo + (e2 + 1) * R.step), yb = yOf(R.lo + b * R.step);
           if (ya != null && yb != null) {
-            ctx.fillStyle = `rgba(${k > 0 ? ZM_SIZE_RGB : ZM_COUNT_RGB},${alpha(k)})`;
+            const [side, f] = k.split('|');
+            ctx.fillStyle = `rgba(${ZM_SIDE_RGB[side]},${(ZM_SMAP_ALPHA[0] + (ZM_SMAP_ALPHA[1] - ZM_SMAP_ALPHA[0]) * Number(f)).toFixed(3)})`;
             ctx.fillRect(x - half, ya, half * 2, yb - ya);
           }
         }
         b = e2 + 1;
       }
     }
+  }
+
+  /** The gold-zone oscillation, from the entry's anchor to its top, each
+   * candle against the gold zone as of that candle (no lookahead):
+   *  - the zone (goldZone on the ZM_OSC_LW-wide levels): lo / hi per candle;
+   *  - visits: price enters the zone (a candle overlapping it) from one side
+   *    and leaves — a rejection when it leaves the way it came, a
+   *    pass-through when it leaves through the other side (or jumps across
+   *    without touching it);
+   *  - legs: between visits, the furthest price got from the zone's edge,
+   *    in ATR (as of that candle);
+   *  - per candle, over the last ZM_OSC_WIN candles: visits, rejections,
+   *    pass-throughs, the median leg excursion (the legs that ended there
+   *    and the one under way), the zone's drift (its middle's range, in
+   *    ATR) and stability 1 / (1 + drift), and the score visits ×
+   *    excursion × stability.
+   * Cached per anchor and top. */
+  _oscData(e, Z) {
+    return this._snapFor(e, Z, 'osc', () => {
+      const rows = this._sizeRows(e, Z.a, Z.top, ZM_OSC_LW), atrA = e._getAtr(ATR_N), H = e._highs, L = e._lows;
+      const n = Z.top - Z.a + 1, zones = new Array(n).fill(null), visits = [], legs = [], per = new Array(n).fill(null);
+      // The cost-basis Ichimoku: the blue POC per candle, and where it
+      // crossed through the gold zone (from below it to above: up; the
+      // reverse: down — a pass through, not a touch).
+      const blues = new Array(n).fill(null), crosses = [];
+      let bside = null;
+      let side = null, from = null, leg = null;   // the side price is on, the side a visit came from, the leg under way
+      for (let i = 0; i < n; i++) {
+        const t = Z.a + i, R = rows[i], z = R ? goldZone(R) : null;
+        zones[i] = z;
+        const bp = R ? bluePoc(R) : null;
+        blues[i] = bp;
+        if (z && bp != null) {
+          const bs = bp > z.hi ? 1 : bp < z.lo ? -1 : 0;
+          if (bs && bside && bs !== bside) crosses.push({ t, dir: bs, p: bp });
+          if (bs) bside = bs;
+        }
+        const atr = atrA[t] > 0 ? atrA[t] : (R ? R.step * 4 : NaN);
+        if (z && Number.isFinite(atr)) {
+          const pos = L[t] > z.hi ? 'above' : H[t] < z.lo ? 'below' : 'in';
+          if (pos === 'in') {
+            if (!from && side) { from = side; if (leg) { leg.tEnd = t; legs.push(leg); leg = null; } }
+          } else {
+            if (from) { visits.push({ t, from, to: pos, type: pos === from ? 'rej' : 'pass' }); from = null; }
+            else if (side && pos !== side) {   // across without touching it
+              if (leg) { leg.tEnd = t; legs.push(leg); leg = null; }
+              visits.push({ t, from: side, to: pos, type: 'pass' });
+            }
+            if (leg && leg.side !== pos) { leg.tEnd = t; legs.push(leg); leg = null; }
+            side = pos;
+            leg ??= { side: pos, ext: 0, tExt: t, yExt: null, yEdge: null, tEnd: null };
+            const ext = pos === 'above' ? (H[t] - z.hi) / atr : (z.lo - L[t]) / atr;
+            if (ext >= leg.ext) Object.assign(leg, { ext, tExt: t, yExt: pos === 'above' ? H[t] : L[t], yEdge: pos === 'above' ? z.hi : z.lo });
+          }
+        }
+        // The window's numbers as of t.
+        const w0 = t - ZM_OSC_WIN + 1, inW = x => x >= w0 && x <= t;
+        const vw = visits.filter(v => inW(v.t));
+        const ex = legs.filter(g => inW(g.tEnd)).map(g => g.ext);
+        if (leg && leg.ext > 0) ex.push(leg.ext);
+        ex.sort((p, q) => p - q);
+        const med = ex.length ? (ex.length % 2 ? ex[(ex.length - 1) / 2] : (ex[ex.length / 2 - 1] + ex[ex.length / 2]) / 2) : 0;
+        let mlo = Infinity, mhi = -Infinity;
+        for (let j = Math.max(0, i - ZM_OSC_WIN + 1); j <= i; j++) if (zones[j]) { const m = (zones[j].lo + zones[j].hi) / 2; mlo = Math.min(mlo, m); mhi = Math.max(mhi, m); }
+        const drift = Number.isFinite(atr) && mhi >= mlo ? (mhi - mlo) / atr : NaN, stab = Number.isFinite(drift) ? 1 / (1 + drift) : 0;
+        per[i] = { visits: vw.length, rej: vw.filter(v => v.type === 'rej').length, pass: vw.filter(v => v.type === 'pass').length,
+          exc: med, drift, stab, score: vw.length * med * stab };
+      }
+      if (leg) legs.push(leg);   // the one under way (tEnd null)
+      return { zones, visits, legs, per, blues, crosses };
+    });
+  }
+
+  /** The gold-zone oscillation step ('osc', _oscData): the gold zone as of
+   * each candle as a faint gold band; each visit's end marked — a rejection
+   * as a teal ▲ under the candle (it came from above and held) or a red ▼
+   * over it (from below), a pass-through as an off-white ◆ at the zone;
+   * each leg's furthest point as a dotted line from the zone's edge; and the
+   * current numbers (over the last ZM_OSC_WIN candles) right of the current
+   * candle. Hover the band for any candle's numbers. A click on the band
+   * steps Z.ichi: the Ichimoku cloud under it (ichimokuAt; faded while its
+   * windows reach before the anchor), to compare the time-based equilibrium
+   * with this volume-based one → the cost-basis Ichimoku (the blue POC as
+   * of each candle as a line over the gold zone, dots where it crossed
+   * through it — Ichimoku's fast line vs its cloud, from cost basis) → both
+   * → off. */
+  _drawOsc(target, e, Z) {
+    const O = this._oscData(e, Z);
+    const ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange(), yOf = p => this._series.priceToCoordinate(p);
+    if (!range) return;
+    const half = ts.options().barSpacing / 2, xOf = t => ts.logicalToCoordinate(t);
+    const from = Math.max(Z.a, Math.floor(range.from) - 1), to = Math.min(Z.top, Math.ceil(range.to) + 1);
+    // The click cycle (Z.ichi): 0 off, 1 the classic cloud, 2 the cost-basis Ichimoku, 3 both.
+    const classic = Z.ichi === 1 || Z.ichi === 3, costBasis = Z.ichi === 2 || Z.ichi === 3;
+    this._oscGeo = { id: Z.id, a: Z.a, top: Z.top, O, ichi: classic, cbi: costBasis, H: e._highs, L: e._lows };
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.save();
+      // With a click (Z.ichi): the Ichimoku cloud, under the band, from the
+      // anchor to ZM_ICHI's shift past the current candle (known by then).
+      // Faded (ZM_ICHI_EARLY) where its windows still reach before the
+      // anchor — there it describes price before the anchor, the gold zone after.
+      if (classic) {
+        const H = e._highs, L = e._lows, last = Z.top, early = t => t < Z.a + ZM_ICHI[2] + ZM_ICHI[3] - 1;
+        const edges = { A: [new Path2D(), new Path2D()], B: [new Path2D(), new Path2D()] };   // [early, full]
+        let prev = null;
+        for (let t = from; t <= Math.min(Z.top + ZM_ICHI[3], Math.ceil(range.to) + 1); t++) {
+          const c = ichimokuAt(H, L, t, last), x = xOf(t);
+          const ya = c && yOf(c.a), yb = c && yOf(c.b);
+          if (!c || x == null || ya == null || yb == null) { prev = null; continue; }
+          const f = early(t) ? ZM_ICHI_EARLY : 1, k = early(t) ? 0 : 1;
+          ctx.fillStyle = `rgba(${c.a >= c.b ? ZM_ICHI_UP : ZM_ICHI_DN},${(ZM_ICHI_ALPHA[0] * f).toFixed(3)})`;
+          ctx.fillRect(x - half, Math.min(ya, yb), half * 2, Math.max(1, Math.abs(yb - ya)));
+          if (prev) {
+            edges.A[k].moveTo(prev.x, prev.ya); edges.A[k].lineTo(x, ya);
+            edges.B[k].moveTo(prev.x, prev.yb); edges.B[k].lineTo(x, yb);
+          }
+          prev = { x, ya, yb };
+        }
+        ctx.lineWidth = 1;
+        [ZM_ICHI_EARLY, 1].forEach((f, k) => {
+          ctx.strokeStyle = `rgba(${ZM_ICHI_UP},${(ZM_ICHI_ALPHA[1] * f).toFixed(3)})`; ctx.stroke(edges.A[k]);
+          ctx.strokeStyle = `rgba(${ZM_ICHI_DN},${(ZM_ICHI_ALPHA[1] * f).toFixed(3)})`; ctx.stroke(edges.B[k]);
+        });
+      }
+      ctx.fillStyle = `rgba(${ZM_SIZE_RGB},${ZM_OSC_BAND_ALPHA})`;
+      for (let t = from; t <= to; t++) {
+        const z = O.zones[t - Z.a], x = xOf(t);
+        if (!z || x == null) continue;
+        const ya = yOf(z.hi), yb = yOf(z.lo);
+        if (ya != null && yb != null) ctx.fillRect(x - half, ya, half * 2, Math.max(1, yb - ya));
+      }
+      // The cost-basis Ichimoku: the blue POC (the recent crowd's cost
+      // basis) as of each candle, over the gold zone (the heavy older one),
+      // broken where it jumps; dots where it crossed through the zone.
+      if (costBasis) {
+        const atrA = e._getAtr(ATR_N), path = new Path2D();
+        let prev = null;
+        for (let t = from; t <= to; t++) {
+          const bp = O.blues[t - Z.a], x = xOf(t), y = bp != null ? yOf(bp) : null;
+          if (y == null || x == null) { prev = null; continue; }
+          const jump = prev && Math.abs(bp - prev.p) > ZM_CBI_JUMP * (atrA[t] > 0 ? atrA[t] : Infinity);
+          if (prev && !jump) path.lineTo(x, y); else path.moveTo(x, y);
+          prev = { p: bp };
+        }
+        ctx.lineWidth = ZM_CBI_W;
+        ctx.strokeStyle = `rgba(${ZM_COUNT_RGB},${ZM_CBI_ALPHA})`;
+        ctx.stroke(path);
+        for (const c of O.crosses) {
+          if (c.t < from || c.t > to) continue;
+          const x = xOf(c.t), y = yOf(c.p);
+          if (x == null || y == null) continue;
+          ctx.fillStyle = `rgba(${(c.dir > 0 ? ZM_UP_RGB : ZM_DN_RGB).join(',')},1)`;
+          ctx.beginPath(); ctx.arc(x, y, ZM_CBI_DOT, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      // Each leg's furthest point: a dotted line from the zone's edge.
+      ctx.strokeStyle = ZM_OSC_EXC;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      for (const g of O.legs) {
+        if (g.yExt == null || g.ext < ZM_OSC_EXC_MIN || g.tExt < from || g.tExt > to) continue;
+        const x = xOf(g.tExt), y0 = yOf(g.yEdge), y1 = yOf(g.yExt);
+        if (x == null || y0 == null || y1 == null) continue;
+        ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, y0); ctx.lineTo(Math.round(x) + 0.5, y1); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      // The visits' ends.
+      const s = ZM_OSC_MARK, H = e._highs, L = e._lows;
+      for (const v of O.visits) {
+        if (v.t < from || v.t > to) continue;
+        const x = xOf(v.t);
+        if (x == null) continue;
+        if (v.type === 'rej') {
+          const up = v.from === 'above', y = yOf(up ? L[v.t] : H[v.t]);
+          if (y == null) continue;
+          const tip = up ? y + ZM_OSC_GAP : y - ZM_OSC_GAP, base = tip + (up ? 1 : -1) * s * 1.6;
+          ctx.fillStyle = `rgba(${up ? ZM_UP_RGB.join(',') : ZM_DN_RGB.join(',')},0.95)`;
+          ctx.beginPath(); ctx.moveTo(x, tip); ctx.lineTo(x - s, base); ctx.lineTo(x + s, base); ctx.closePath(); ctx.fill();
+        } else {
+          const z = O.zones[v.t - Z.a], y = z ? yOf((z.lo + z.hi) / 2) : null;
+          if (y == null) continue;
+          ctx.fillStyle = ZM_OSC_PASS;
+          ctx.beginPath(); ctx.moveTo(x, y - s); ctx.lineTo(x + s, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s, y); ctx.closePath(); ctx.fill();
+        }
+      }
+      // The current numbers, right of the current candle at the zone.
+      const P = O.per.at(-1), z = O.zones.at(-1), xr = xOf(Z.top);
+      if (P && z && xr != null) {
+        const y = yOf((z.lo + z.hi) / 2);
+        if (y != null) {
+          ctx.font = '10px sans-serif';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = ZM_LABEL;
+          const txt = `score ${P.score.toFixed(1)} · ${P.visits} visits (${P.rej} rej, ${P.pass} pass) · ${P.exc.toFixed(1)} ATR · stab ${P.stab.toFixed(2)}`;
+          // Right of the current candle when there's room before the price
+          // axis; else ending just left of it, above the zone, so it stays on screen.
+          const tw = ctx.measureText(txt).width, xs = xr + ZM_HIST_GAP + ts.options().barSpacing;
+          if (xs + tw <= ts.width() - 4) ctx.fillText(txt, xs, y);
+          else {
+            const yt = yOf(z.hi);
+            ctx.fillText(txt, Math.max(4, xr - ZM_HIST_GAP - tw), (yt ?? y) - 10);
+          }
+        }
+      }
+      ctx.restore();
+    });
+  }
+
+  /** The osc step's hover text at chart-local (x, y): on the gold band, that
+   * candle's numbers — or null. */
+  _oscTooltipAt(x, y) {
+    const G = this._oscGeo;
+    if (!G || !this._chart || !this._series) return null;
+    const t = Math.round(this._chart.timeScale().coordinateToLogical(x) ?? NaN);
+    if (!(t >= G.a && t <= G.top)) return null;
+    const z = G.O.zones[t - G.a], P = G.O.per[t - G.a], p = this._series.coordinateToPrice(y);
+    if (!z || !P || p == null || p < z.lo || p > z.hi) return null;
+    // With the cloud on: where it sits against the gold zone at this candle.
+    const c = G.ichi ? ichimokuAt(G.H, G.L, t, G.top) : null;
+    const cloudLine = !c ? '' : (() => {
+      const lo = Math.min(c.a, c.b), hi = Math.max(c.a, c.b);
+      return hi < z.lo ? 'Ichimoku cloud: below the gold zone here.' : lo > z.hi ? 'Ichimoku cloud: above the gold zone here.'
+        : 'Ichimoku cloud: overlaps the gold zone here — time-based and volume-based equilibrium agree.';
+    })();
+    const bp = G.cbi ? G.O.blues[t - G.a] : null;
+    const lastX = G.cbi ? [...G.O.crosses].reverse().find(c => c.t <= t) : null;
+    const cbiLine = bp == null ? '' : `Cost-basis Ichimoku: the blue POC (the recent crowd's cost basis) is ${bp > z.hi ? 'above' : bp < z.lo ? 'below' : 'inside'} the gold zone` +
+      (lastX ? `; it last crossed ${lastX.dir > 0 ? 'up' : 'down'} through it ${t - lastX.t} candles ago.` : '.');
+    const early = G.ichi && t < G.a + ZM_ICHI[2] + ZM_ICHI[3] - 1 ? ' (faded: its windows still reach before the anchor, so it describes price before it)' : '';
+    return { text: [
+      'Gold-zone oscillation — the gold zone (heavy older cost basis, at its POC) as of this candle; how often price came back to it and how far it went in between.',
+      `Over the last ${ZM_OSC_WIN} candles: ${P.visits} visits — ${P.rej} rejections (left the way they came), ${P.pass} pass-throughs (crossed it).`,
+      `Typical move away between visits: ${P.exc.toFixed(2)} ATR (median of the legs). Zone drift: ${Number.isFinite(P.drift) ? P.drift.toFixed(2) : '—'} ATR → stability ${P.stab.toFixed(2)}.`,
+      `Score = visits × move × stability = ${P.score.toFixed(2)}.`,
+      cloudLine && cloudLine + early,
+      cbiLine,
+      'Click: the Ichimoku cloud → the cost-basis Ichimoku → both → off.',
+    ].filter(Boolean).join('\n'), ms: null };
   }
 
   _drawConfl(target, e, Z) {

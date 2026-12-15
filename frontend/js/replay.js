@@ -624,6 +624,7 @@ function _wireControls() {
     if (!e.shiftKey && chart.toggleClusterLinesAt(cx, cy)) return;   // Shift+A members ↔ every aVWAP
     if (e.shiftKey && chart.toggleClusterProfileAt(cx, cy)) return;  // Shift+A liquidity vs volume fan: profile ↔ aVWAPs only
     if (e.shiftKey && chart.widenPinchZoneAt(cx, cy)) return;        // Shift+H pinch: density POC zones wider, their aVWAPs drawn (3 steps → back)
+    if (e.shiftKey && chart.widenZoneLevelsAt(cx, cy)) return;       // Shift+D size step: wider density levels (0.25 → 0.5 ATR → back)
     if (!e.shiftKey && chart.toggleZoneTapeAt(cx, cy)) return;       // Shift+D tape: purple / orange ↔ teal / red
     if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
     if (!chart.toggleProfileAt(cx, cy, e.shiftKey) && !e.shiftKey) chart.toggleFanSrAt(cx, cy);
