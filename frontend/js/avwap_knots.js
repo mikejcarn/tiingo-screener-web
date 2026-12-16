@@ -42,12 +42,45 @@
  *    there, or falling) — no full lines — with, set up by chart.js, its
  *    own Ctrl+, heatmap in rejection vs acceptance with the developing view
  *    (_syncKnotHeat) and the liquidity vs volume candles (_knotComboTint).
+ *  - 'gold' (the third press): the crossings over Shift+D's ratio-map gold
+ *    from the same anchor (avwap_zones.js drawGoldFill) — the levels where
+ *    the aVWAPs are heavier than average, as of each candle — with the
+ *    first press's click views; its lines (links, the whole lines) colored
+ *    piece by piece by their angle (KNOT_ANG_*: grey → teal → neon rising,
+ *    grey → red → magenta falling), the anchor's own aVWAP — the default
+ *    line — drawn over it all, likewise, and each gold run tinted on the
+ *    same ramp by its heavy aVWAPs' angle (drawGoldFill's rgbOf).
  *  - 'levels' (out of the cycle, code kept): the knot levels at the pane's right
  *    edge, the crossings' weight by price over the whole span so far, up
  *    and down stacked, the strongest levels brightest.
  * A further press removes it.
  */
 import { drawAvwapFan } from './avwap_density.js';
+
+/** Draw the aVWAP from candle c, from max(c, from) to bar to (≤ top), on
+ * ctx (media space), each bar's piece colored by its angle (angleColor of
+ * its step in ATR(14) as of that bar): alpha × the angle's factor, width w. */
+export function strokeAngledAvwap(ctx, chart, series, e, c, from, to, alpha, w) {
+  const ts = chart.timeScale(), cv = e._cumVol, cp = e._cumPV, atrA = e._getAtr(14);
+  const v0 = c > 0 ? cv[c - 1] : 0, q0 = c > 0 ? cp[c - 1] : 0;
+  const paths = new Map();
+  let pa = null;
+  for (let j = Math.max(c, from); j <= to; j++) {
+    const w0 = cv[j] - v0, x = ts.logicalToCoordinate(j);
+    const v = w0 > 0 ? (cp[j] - q0) / w0 : null, y = v != null ? series.priceToCoordinate(v) : null;
+    if (x == null || y == null) { pa = null; continue; }
+    if (pa) {
+      const g = angleColor(atrA[j] > 0 ? (v - pa.v) / atrA[j] : 0);
+      const key = `rgba(${g.rgb},${(alpha * g.k).toFixed(3)})`;
+      const P = paths.get(key) ?? paths.set(key, new Path2D()).get(key);
+      P.moveTo(pa.x, pa.y); P.lineTo(x, y);
+    }
+    pa = { v, x, y };
+  }
+  ctx.lineWidth = w;
+  ctx.lineCap = 'round';
+  for (const [st, P] of paths) { ctx.strokeStyle = st; ctx.stroke(P); }
+}
 
 const KNOT_VOL_N      = 20;     // depth: the smaller matched stretch's volume ÷ this many bars' average volume
 const KNOT_FULL_DEPTH = 25;     // a crossing fully strong (alpha, size) at this depth
@@ -84,6 +117,49 @@ const KNOT_LIVE_SLOPE = 3;
 const KNOT_LIVE_N     = 8;
 const KNOT_LIVE_DOT   = 2.5;
 const KNOT_LIVE_DOT_ALPHA = 0.55;
+// The gold step: lines (and the gold itself) colored by their angle — each
+// bar's step in ATR (as of that bar): rising grey → teal → neon aqua,
+// falling grey → red → magenta, grey under KNOT_ANG_FLAT, the far end at
+// KNOT_ANG_FULL, in KNOT_ANG_STEPS steps; and the anchor's own aVWAP, the
+// default line, drawn over it all.
+const KNOT_ANG_FLAT   = 0.01;
+const KNOT_ANG_FULL   = 0.12;
+const KNOT_ANG_STEPS  = 6;
+const KNOT_ANG_GREY   = [150, 150, 150];
+const KNOT_ANG_UP     = [[38, 166, 154], [0, 255, 210]];    // teal → neon aqua
+const KNOT_ANG_DN     = [[239, 83, 80], [255, 0, 200]];     // red → magenta
+const KNOT_ANG_K      = [0.55, 1];   // alpha × this, flat → steepest
+
+// The heavy-aVWAP clouds (the gold tinted by its aVWAPs' angle) on their own
+// scale — those aVWAPs are old and slow, a typical step ~0.03 ATR — and in
+// three clear classes: bearish red → magenta, ranging grey (under
+// KNOT_ZONE_FLAT either way), bullish teal → neon, no blend between them.
+const KNOT_ZONE_FLAT  = 0.008;
+const KNOT_ZONE_FULL  = 0.05;
+const KNOT_ZONE_STEPS = 3;
+const KNOT_ZONE_GREY  = [160, 160, 160];
+
+/** A heavy-aVWAP cloud's slope in ATR per bar → its 'r,g,b' (see KNOT_ZONE_*). */
+export function zoneAngleRgb(sl) {
+  const m = Math.abs(sl);
+  if (!(m >= KNOT_ZONE_FLAT)) return KNOT_ZONE_GREY.join(',');
+  const u = (Math.max(1, Math.round(Math.min(1, (m - KNOT_ZONE_FLAT) / (KNOT_ZONE_FULL - KNOT_ZONE_FLAT)) * KNOT_ZONE_STEPS)) - 1) / Math.max(1, KNOT_ZONE_STEPS - 1);
+  const [base, far] = sl > 0 ? KNOT_ANG_UP : KNOT_ANG_DN;
+  return base.map((v, i) => Math.round(v + (far[i] - v) * u)).join(',');
+}
+
+/** A slope in ATR per bar → { rgb, k }: its color on the angle ramp (see
+ * KNOT_ANG_*) and an alpha factor. */
+export function angleColor(sl) {
+  const m = Math.abs(sl);
+  if (!(m >= KNOT_ANG_FLAT)) return { rgb: KNOT_ANG_GREY.join(','), k: KNOT_ANG_K[0] };
+  const u = Math.max(1, Math.round(Math.min(1, (m - KNOT_ANG_FLAT) / (KNOT_ANG_FULL - KNOT_ANG_FLAT)) * KNOT_ANG_STEPS)) / KNOT_ANG_STEPS;
+  const [base, far] = sl > 0 ? KNOT_ANG_UP : KNOT_ANG_DN;
+  const [p, q, t] = u <= 0.5 ? [KNOT_ANG_GREY, base, u / 0.5] : [base, far, (u - 0.5) / 0.5];
+  return { rgb: p.map((v, i) => Math.round(v + (q[i] - v) * t)).join(','), k: KNOT_ANG_K[0] + (KNOT_ANG_K[1] - KNOT_ANG_K[0]) * u };
+}
+const KNOT_BASE_W     = 2.5;
+const KNOT_BASE_ALPHA = 0.95;
 
 export class KnotPrimitive {
   constructor(cm) {
@@ -207,15 +283,21 @@ export class KnotPrimitive {
       // with their links, live crossings ringed; 3 (first press) dots over the
       // fan in grey.
       const V = K.view | 0;
+      // The gold step: Shift+D's ratio-map gold under it all.
+      // Each gold run tinted by its heavy aVWAPs' angle at that candle.
+      if (K.step === 'gold') this._cm._zoneMapPrim?.drawGoldFill(ctx, e, K.a, K.top, zoneAngleRgb);
       if (K.step !== 'combo' && V === 3) drawAvwapFan(ctx, this._chart, S, e, K.top, [{ from: K.a }], undefined, { styleOf: () => KNOT_GREY, maxLines: KNOT_GREY_MAX });
       // The links: each aVWAP over its own runs of crossings, under the dots.
       const cv = e._cumVol, cp = e._cumPV;
-      const lineY = (c, x) => {   // the line's value at fractional bar x (interpolated)
+      const valAt = (c, x) => {   // the line's value at fractional bar x (interpolated)
         const j = Math.floor(x), f = x - j, v0 = c > 0 ? cv[c - 1] : 0, q0 = c > 0 ? cp[c - 1] : 0;
-        const at = i => (cp[i] - q0) / (cv[i] - v0);
-        const v = f > 0 && j + 1 <= K.top ? at(j) + f * (at(j + 1) - at(j)) : at(j);
-        return S.priceToCoordinate(v);
+        const at = i => (cv[i] - v0 > 0 ? (cp[i] - q0) / (cv[i] - v0) : null);
+        const a0 = at(j);
+        if (a0 == null) return null;
+        const a1 = f > 0 && j + 1 <= K.top ? at(j + 1) : null;
+        return a1 != null ? a0 + f * (a1 - a0) : a0;
       };
+      const lineY = (c, x) => { const v = valAt(c, x); return v == null ? null : S.priceToCoordinate(v); };
       const xAt = x => { const j = Math.floor(x), a0 = ts.logicalToCoordinate(j), a1 = ts.logicalToCoordinate(j + 1);
         return a0 == null ? null : a1 == null ? a0 : a0 + (a1 - a0) * (x - j); };
       ctx.lineCap = 'round';
@@ -233,7 +315,43 @@ export class KnotPrimitive {
         }
         return n ? ups * 2 >= n : true;
       };
-      if (V === 2) {
+      // The gold step's angle coloring: an rgb and a strength factor for a
+      // step of ds price over dx bars at bar j.
+      const atrA = e._getAtr(KNOT_ATR_N);
+      const angled = K.step === 'gold';
+      const angle = (ds, dx, j) => {
+        const atr = atrA[Math.min(K.top, Math.max(0, j))];
+        return angleColor(atr > 0 && dx > 0 ? ds / dx / atr : 0);
+      };
+      // Stroke line c through fractional bars xs, each piece by its angle,
+      // batched by style: alpha × the angle's factor, width w.
+      const strokeAngled = (c, xs, alpha, w) => {
+        const paths = new Map();
+        let pa = null;
+        for (const x of xs) {
+          const px = xAt(x), py = lineY(c, x), pv = valAt(c, x);
+          if (px == null || py == null || pv == null) { pa = null; continue; }
+          if (pa) {
+            const g = angle(pv - pa.v, x - pa.x, Math.ceil(x));
+            const key = `rgba(${g.rgb},${(alpha * g.k).toFixed(3)})`;
+            const P = paths.get(key) ?? paths.set(key, new Path2D()).get(key);
+            P.moveTo(pa.px, pa.py); P.lineTo(px, py);
+          }
+          pa = { x, v: pv, px, py };
+        }
+        ctx.lineWidth = w;
+        for (const [st, P] of paths) { ctx.strokeStyle = st; ctx.stroke(P); }
+      };
+      if (V === 2 && angled) {
+        // The lines view, angled: each linked aVWAP whole, piece by piece.
+        const linked = [...new Set(this._segments(C, K.top).map(r => r.c))].sort((p, q) => p - q);
+        const pick = linked.length > KNOT_LIVE_MAX ? Array.from({ length: KNOT_LIVE_MAX }, (_, k) => linked[Math.round(k * (linked.length - 1) / (KNOT_LIVE_MAX - 1))]) : linked;
+        for (const c of pick) {
+          const xs = [];
+          for (let j = Math.max(c, from); j <= to; j++) xs.push(j);
+          if (xs.length > 1) strokeAngled(c, xs, KNOT_LIVE_ALPHA / KNOT_ANG_K[1], 1);
+        }
+      } else if (V === 2) {
         const linked = new Set(this._segments(C, K.top).map(r => r.c));
         const val = (c, j) => { const w = cv[j] - (c > 0 ? cv[c - 1] : 0); return w > 0 ? (cp[j] - (c > 0 ? cp[c - 1] : 0)) / w : null; };
         const j0 = Math.max(K.a, K.top - KNOT_LIVE_SLOPE);
@@ -246,6 +364,13 @@ export class KnotPrimitive {
       for (const r of V === 1 || V === 2 ? this._segments(C, K.top) : []) {
         if (r.x1 < from - 1 || r.x0 > to + 1) continue;
         const f = Math.min(1, (r.up + r.dn) / KNOT_SEG_FULL);
+        if (angled) {   // the gold step: each piece of the link by its angle
+          const pts = [r.x0];
+          for (let j = Math.floor(r.x0) + 1; j < r.x1; j++) pts.push(j);
+          if (r.x1 > r.x0) pts.push(r.x1);
+          if (pts.length > 1) strokeAngled(r.c, pts, (KNOT_SEG_ALPHA[0] + (KNOT_SEG_ALPHA[1] - KNOT_SEG_ALPHA[0]) * f) / KNOT_ANG_K[1], KNOT_SEG_W[0] + (KNOT_SEG_W[1] - KNOT_SEG_W[0]) * f);
+          continue;
+        }
         const up = K.step === 'combo' ? (r.slopeUp ??= slopeUp(r)) : r.up >= r.dn;
         ctx.strokeStyle = `rgba(${up ? KNOT_UP_RGB : KNOT_DN_RGB},${(KNOT_SEG_ALPHA[0] + (KNOT_SEG_ALPHA[1] - KNOT_SEG_ALPHA[0]) * f).toFixed(3)})`;
         ctx.lineWidth = KNOT_SEG_W[0] + (KNOT_SEG_W[1] - KNOT_SEG_W[0]) * f;
@@ -281,6 +406,12 @@ export class KnotPrimitive {
           ctx.fillRect(px - KNOT_LIVE_DOT / 2, y - KNOT_LIVE_DOT / 2, KNOT_LIVE_DOT, KNOT_LIVE_DOT);
         }
         if (f >= KNOT_CLICK_MIN) dots.push(px, y);
+      }
+      // The gold step's default line: the anchor's own aVWAP, by its angle.
+      if (angled) {
+        const xs = [];
+        for (let j = Math.max(K.a, from); j <= to; j++) xs.push(j);
+        if (xs.length > 1) { ctx.lineCap = 'round'; strokeAngled(K.a, xs, KNOT_BASE_ALPHA, KNOT_BASE_W); }
       }
       // Knot levels (the second press): crossings' weight by price over the
       // whole span up to the current bar, right of the current candle.

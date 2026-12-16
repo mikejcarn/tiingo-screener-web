@@ -85,7 +85,8 @@
  *             back.
  * A further press removes it.
  */
-import { fanDensity, drawAvwapFan } from './avwap_density.js';
+import { fanDensity, drawAvwapFan, pinchPair } from './avwap_density.js';
+import { zoneAngleRgb, strokeAngledAvwap } from './avwap_knots.js';
 
 const ZM_ORANGE      = '255,127,0';
 const ZM_INDIGO      = '116,72,255';
@@ -122,7 +123,14 @@ const ZM_BOTH_SHARED  = 0.5;          // size, both shapes' map / aVWAPs: a leve
 const ZM_BOTH_MIN     = 0.05;         // …levels under this share of the largest left out
 const ZM_POC_MIN_H   = 3;             // size: the gold / blue POCs' lit histogram bars at least this tall (px), so thin levels keep them
 const ZM_LEVEL_ATR   = [0.25, 0.5]; // size: Shift+click (Z.levelW) widens its density levels to this × ATR(14), a step a click, then back to the fine ones
-const ZM_AV_MAX      = 300;           // size, aVWAPs over time: at most this many lines (long spans thinned)
+const ZM_AV_MAX      = 300;
+const ZM_SIZE_TAPES  = 4;
+const ZM_TINT_ALPHA  = [0.2, 0.65];  // drawGoldFill tinted by angle: opacity weak → strongest gold
+const ZM_PINCH_BAND_ALPHA  = 0.3;     // …the bands colored by angle, this strong…
+const ZM_PINCH_ORANGE      = '255,127,0';   // …the detailed clouds in orange…
+const ZM_PINCH_FILL_ALPHA = 0.9;       // pinch step: each fan's tinted gold × this (two may overlap)…
+const ZM_PINCH_BASE_W     = 2.5;       // …the two anchors' aVWAPs this wide…
+const ZM_PINCH_BASE_ALPHA = 0.95;      // …and this strong             // the size rows (_sizeRows) kept for this many anchors           // size, aVWAPs over time: at most this many lines (long spans thinned)
 const ZM_HIST_GAP    = 6;
 const ZM_HIST_W      = 140;
 const ZM_VP_BINS     = 120;           // confl: the volume profile's levels
@@ -396,6 +404,7 @@ export class ZoneMapPrimitive {
       return p != null && p >= R.lo + R.b0 * R.step && p <= R.lo + (R.b1 + 1) * R.step;
     };
     for (const G of [...(this._sizeGeos ?? [])].reverse()) if (within(G)) return { id: G.id, part: 'span' };
+    for (const G of [...(this._pinchGeos ?? [])].reverse()) if (G.fans.some(within)) return { id: G.id, part: 'pinch' };
     // The osc step: on the gold band (or the cloud, when shown) at the nearest candle.
     const O = this._oscGeo;
     if (O) {
@@ -465,6 +474,7 @@ export class ZoneMapPrimitive {
     this._clickGeo = [];
     this._sizeGeos = [];
     this._oscGeo = null;
+    this._pinchGeos = [];
     const e = this._cm._engine, list = this._cm._zoneMapList ?? [];
     if (!e || !this._chart || !this._series) return;
     for (const Z of list) {
@@ -473,6 +483,7 @@ export class ZoneMapPrimitive {
       else if (Z.step === 'size') this._drawSize(target, e, Z);
       else if (Z.step === 'confl') this._drawConfl(target, e, Z);
       else if (Z.step === 'osc') this._drawOsc(target, e, Z);
+      else if (Z.step === 'pinch') this._drawPinch(target, e, Z);
     }
   }
 
@@ -795,8 +806,16 @@ export class ZoneMapPrimitive {
    * |difference| (r, −1 … 1), with the level data the three families read
    * (levelData: q, k, mm, o), over the levels either distribution reaches. */
   _sizeRows(e, a, top, lw = 0) {
-    let T = this._sizeTape;
-    if (!T || T.a !== a || T.engine !== e || T.bars !== e._bars || !T.v3) T = this._sizeTape = { a, engine: e, bars: e._bars, raw: [], der: new Map(), v3: true };
+    // One tape per anchor (a few kept), so Shift+D and Shift+B's gold step
+    // over different anchors don't rebuild each other's.
+    this._sizeTapes ??= new Map();
+    let T = this._sizeTapes.get(a);
+    if (!T || T.engine !== e || T.bars !== e._bars) {
+      T = { a, engine: e, bars: e._bars, raw: [], der: new Map() };
+      this._sizeTapes.delete(a);
+      this._sizeTapes.set(a, T);
+      while (this._sizeTapes.size > ZM_SIZE_TAPES) this._sizeTapes.delete(this._sizeTapes.keys().next().value);
+    }
     // The fine shares per candle, once; each level width's rows derived from them.
     for (let t = a + T.raw.length; t <= top; t++) {
       const Pe = fanDensity(e, a, t, true, false), Pv = fanDensity(e, a, t, false, false);
@@ -867,6 +886,87 @@ export class ZoneMapPrimitive {
         b = e2 + 1;
       }
     }
+  }
+
+  /** The ratio map's gold alone (Shift+B's gold step, avwap_knots.js), from
+   * anchor a to bar top, on ctx (media space): a column per candle, each
+   * level where the aVWAPs are heavier than average (the heavy, older cost
+   * basis) in gold, as _drawSizeMap's ratio map draws it, as of that candle;
+   * the blue left out. With rgbOf (a slope in ATR per bar → an 'r,g,b'),
+   * each run of gold levels takes the color of the aVWAPs that make it
+   * instead: the volume-weighted mean step, that candle, of the
+   * heavier-than-average aVWAPs ending in the run (± a level) — gold where
+   * none do. */
+  drawGoldFill(ctx, e, a, top, rgbOf = null, baseRgb = ZM_SIZE_RGB) {
+    if (!this._chart || !this._series || !e?._cumVol) return;
+    const rows = this._sizeRows(e, a, top), ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    const yOf = p => this._series.priceToCoordinate(p), half = ts.options().barSpacing / 2;
+    const from = Math.max(a, Math.floor(range.from) - 1), to = Math.min(top, Math.ceil(range.to) + 1);
+    const tone = (R, b) => { const c = levelClass('ratio', R, b); return c?.side === 'size' ? c.f : null; };
+    const slopes = rgbOf ? this._goldSlopes(e, a) : null;
+    for (let i = from; i <= to; i++) {
+      const R = rows[i - a], x = ts.logicalToCoordinate(i);
+      if (!R || x == null) continue;
+      const runs = slopes ? slopes(i, R, tone) : null;
+      let b = R.b0;
+      while (b <= R.b1) {
+        const f = tone(R, b);
+        let e2 = b;
+        while (e2 + 1 <= R.b1 && tone(R, e2 + 1) === f) e2++;
+        if (f != null) {
+          const ya = yOf(R.lo + (e2 + 1) * R.step), yb = yOf(R.lo + b * R.step);
+          if (ya != null && yb != null) {
+            const sl = runs?.find(r => b >= r.b0 && b <= r.b1)?.sl;
+            const A = sl != null ? ZM_TINT_ALPHA : ZM_SMAP_ALPHA;   // tinted: a firmer floor, so the class reads even on weak gold
+            ctx.fillStyle = `rgba(${sl != null ? rgbOf(sl) : baseRgb},${(A[0] + (A[1] - A[0]) * f).toFixed(3)})`;
+            ctx.fillRect(x - half, ya, half * 2, yb - ya);
+          }
+        }
+        b = e2 + 1;
+      }
+    }
+  }
+
+  /** drawGoldFill's tints, cached per anchor: a function (t, R the size row
+   * at t, tone) → [{ b0, b1, sl }] — each run of gold levels at candle t,
+   * with sl the volume-weighted mean step (t − 1 → t, in ATR as of t) of
+   * the aVWAPs from a … t heavier than that candle's average whose value
+   * at t lies in the run (± a level), or null when none does. */
+  _goldSlopes(e, a) {
+    let G = this._goldSlopeCache;
+    if (!G || G.a !== a || G.engine !== e || G.bars !== e._bars) G = this._goldSlopeCache = { a, engine: e, bars: e._bars, at: new Map() };
+    const cv = e._cumVol, cp = e._cumPV, atrA = e._getAtr(ATR_N);
+    const val = (c, j) => { const w = cv[j] - (c > 0 ? cv[c - 1] : 0); return w > 0 ? (cp[j] - (c > 0 ? cp[c - 1] : 0)) / w : null; };
+    return (t, R, tone) => {
+      if (G.at.has(t)) return G.at.get(t);
+      const runs = [];
+      for (let b = R.b0; b <= R.b1; b++) {
+        if (tone(R, b) == null) continue;
+        let e2 = b;
+        while (e2 + 1 <= R.b1 && tone(R, e2 + 1) != null) e2++;
+        runs.push({ b0: b, b1: e2, sw: 0, ss: 0, sl: null });
+        b = e2;
+      }
+      const atr = atrA[t];
+      if (runs.length && t > a && atr > 0) {
+        let ws = 0, wn = 0;
+        for (let c = a; c <= t; c++) { const w = cv[t] - (c > 0 ? cv[c - 1] : 0); if (w > 0) { ws += w; wn++; } }
+        const M = wn ? ws / wn : 0;
+        for (let c = a; c < t; c++) {
+          const w = cv[t] - (c > 0 ? cv[c - 1] : 0);
+          if (!(w > M)) continue;
+          const v = val(c, t), v0 = val(c, t - 1);
+          if (v == null || v0 == null) continue;
+          const b = Math.floor((v - R.lo) / R.step);
+          const r = runs.find(r => b >= r.b0 - 1 && b <= r.b1 + 1);
+          if (r) { r.sw += w; r.ss += w * (v - v0) / atr; }
+        }
+        for (const r of runs) r.sl = r.sw > 0 ? r.ss / r.sw : null;
+      }
+      G.at.set(t, runs);
+      return runs;
+    };
   }
 
   /** The gold-zone oscillation, from the entry's anchor to its top, each
@@ -1052,27 +1152,93 @@ export class ZoneMapPrimitive {
           ctx.beginPath(); ctx.moveTo(x, y - s); ctx.lineTo(x + s, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s, y); ctx.closePath(); ctx.fill();
         }
       }
-      // The current numbers, right of the current candle at the zone.
-      const P = O.per.at(-1), z = O.zones.at(-1), xr = xOf(Z.top);
-      if (P && z && xr != null) {
-        const y = yOf((z.lo + z.hi) / 2);
-        if (y != null) {
-          ctx.font = '10px sans-serif';
-          ctx.textBaseline = 'middle';
-          ctx.fillStyle = ZM_LABEL;
-          const txt = `score ${P.score.toFixed(1)} · ${P.visits} visits (${P.rej} rej, ${P.pass} pass) · ${P.exc.toFixed(1)} ATR · stab ${P.stab.toFixed(2)}`;
-          // Right of the current candle when there's room before the price
-          // axis; else ending just left of it, above the zone, so it stays on screen.
-          const tw = ctx.measureText(txt).width, xs = xr + ZM_HIST_GAP + ts.options().barSpacing;
-          if (xs + tw <= ts.width() - 4) ctx.fillText(txt, xs, y);
-          else {
-            const yt = yOf(z.hi);
-            ctx.fillText(txt, Math.max(4, xr - ZM_HIST_GAP - tw), (yt ?? y) - 10);
-          }
-        }
-      }
       ctx.restore();
     });
+  }
+
+  /** The pinch step: the gold of two fans — the anchor's, and its pinch
+   * partner's (avwap_density.js pinchPair: anchored at a low, the highest
+   * high since; at a high, the lowest low since; moving with new extremes) —
+   * each candle as of that candle, every run of gold tinted by its heavy
+   * aVWAPs' angle (drawGoldFill with zoneAngleRgb: bearish red → magenta,
+   * ranging grey, bullish teal → neon, on the slow aVWAPs' own scale), and
+   * both anchors' own aVWAPs over it, colored by angle on the lines' ramp
+   * (angleColor; ZM_PINCH_BASE_*). Clicks on a cloud step its view (see
+   * below: flat amber bands → bands colored by angle → orange detail). Z.side:
+   * which end the anchor is. */
+  _drawPinch(target, e, Z) {
+    if (!(Z.top > Z.a) || !e._highs) return;
+    const { hi, lo } = pinchPair(e, Z.a, Z.top, Z.side ?? 'hi');
+    const partner = (Z.side ?? 'hi') === 'lo' ? hi : lo;
+    const ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    const from = Math.max(Z.a, Math.floor(range.from) - 1), to = Math.min(Z.top, Math.ceil(range.to) + 1);
+    const fans = [Z.a, ...(partner > Z.a && partner < Z.top ? [partner] : [])];
+    this._pinchGeos.push({ id: Z.id, fans: fans.map(a => ({ a, top: Z.top, rows: this._sizeRows(e, a, Z.top) })) });
+    // Clicks (Z.pinchView, ZM_PINCH_VIEWS): null the angle-tinted clouds →
+    // 'amber' each fan's gold zone as the gold-zone step draws it (the run of
+    // gold levels around its most gold one, each candle as of that candle) as
+    // a flat amber band, so where the two overlap reads brighter → 'band'
+    // those bands colored by their heavy aVWAPs' angle (zoneAngleRgb) →
+    // 'orange' the detailed clouds (every gold level, by its strength) in
+    // plain orange, the overlap brighter.
+    const view = Z.pinchView ?? null;
+    const half = ts.options().barSpacing / 2;
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      ctx.save();
+      if (view === 'amber' || view === 'band') {
+        fans.forEach((a, k) => {
+          const O = this._oscData(e, { id: `${Z.id}|pinch${k}`, a, top: Z.top });
+          for (let t = Math.max(a, from); t <= to; t++) {
+            const z = O.zones[t - a], x = ts.logicalToCoordinate(t);
+            if (!z || x == null) continue;
+            const ya = this._series.priceToCoordinate(z.hi), yb = this._series.priceToCoordinate(z.lo);
+            if (ya == null || yb == null) continue;
+            const sl = view === 'band' ? this._bandSlope(e, a, t, z) : null;
+            ctx.fillStyle = sl != null ? `rgba(${zoneAngleRgb(sl)},${ZM_PINCH_BAND_ALPHA})` : `rgba(${ZM_SIZE_RGB},${ZM_OSC_BAND_ALPHA})`;
+            ctx.fillRect(x - half, ya, half * 2, Math.max(1, yb - ya));
+          }
+        });
+      } else if (view === 'orange') {
+        for (const a of fans) this.drawGoldFill(ctx, e, a, Z.top, null, ZM_PINCH_ORANGE);
+      } else {
+        ctx.globalAlpha = ZM_PINCH_FILL_ALPHA;
+        for (const a of fans) this.drawGoldFill(ctx, e, a, Z.top, zoneAngleRgb);
+        ctx.globalAlpha = 1;
+      }
+      for (const c of [Z.a, partner]) if (c < Z.top) strokeAngledAvwap(ctx, this._chart, this._series, e, c, from, to, ZM_PINCH_BASE_ALPHA, ZM_PINCH_BASE_W);
+      ctx.restore();
+    });
+  }
+
+  /** The volume-weighted mean step, t − 1 → t in ATR as of t, of the fan
+   * from a's heavier-than-average aVWAPs whose value at t lies in zone z
+   * ({ lo, hi }) — or null when none does. Cached per anchor, candle and zone. */
+  _bandSlope(e, a, t, z) {
+    let C = this._bandSlopeCache;
+    if (!C || C.engine !== e || C.bars !== e._bars) C = this._bandSlopeCache = { engine: e, bars: e._bars, at: new Map() };
+    const key = `${a}|${t}|${z.lo}|${z.hi}`;
+    if (C.at.has(key)) return C.at.get(key);
+    const cv = e._cumVol, cp = e._cumPV, atr = e._getAtr(ATR_N)[t];
+    let out = null;
+    if (t > a && atr > 0) {
+      const w0 = c => cv[t] - (c > 0 ? cv[c - 1] : 0);
+      let ws = 0, wn = 0;
+      for (let c = a; c <= t; c++) { const w = w0(c); if (w > 0) { ws += w; wn++; } }
+      const M = wn ? ws / wn : 0;
+      let sw = 0, ss = 0;
+      for (let c = a; c < t; c++) {
+        const w = w0(c), w1 = cv[t - 1] - (c > 0 ? cv[c - 1] : 0);
+        if (!(w > M) || !(w1 > 0)) continue;
+        const q0 = c > 0 ? cp[c - 1] : 0, v = (cp[t] - q0) / w, v0 = (cp[t - 1] - q0) / w1;
+        if (v < z.lo || v > z.hi) continue;
+        sw += w; ss += w * (v - v0) / atr;
+      }
+      out = sw > 0 ? ss / sw : null;
+    }
+    C.at.set(key, out);
+    if (C.at.size > 20000) C.at.clear();
+    return out;
   }
 
   /** The osc step's hover text at chart-local (x, y): on the gold band, that
@@ -1097,10 +1263,7 @@ export class ZoneMapPrimitive {
       (lastX ? `; it last crossed ${lastX.dir > 0 ? 'up' : 'down'} through it ${t - lastX.t} candles ago.` : '.');
     const early = G.ichi && t < G.a + ZM_ICHI[2] + ZM_ICHI[3] - 1 ? ' (faded: its windows still reach before the anchor, so it describes price before it)' : '';
     return { text: [
-      'Gold-zone oscillation — the gold zone (heavy older cost basis, at its POC) as of this candle; how often price came back to it and how far it went in between.',
-      `Over the last ${ZM_OSC_WIN} candles: ${P.visits} visits — ${P.rej} rejections (left the way they came), ${P.pass} pass-throughs (crossed it).`,
-      `Typical move away between visits: ${P.exc.toFixed(2)} ATR (median of the legs). Zone drift: ${Number.isFinite(P.drift) ? P.drift.toFixed(2) : '—'} ATR → stability ${P.stab.toFixed(2)}.`,
-      `Score = visits × move × stability = ${P.score.toFixed(2)}.`,
+      'Gold-zone oscillation — the gold zone (heavy older cost basis, at its POC) as of this candle. ▲ / ▼: price came back to it and left the way it came (held); ◆: it went through. Dotted: the furthest price got between visits.',
       cloudLine && cloudLine + early,
       cbiLine,
       'Click: the Ichimoku cloud → the cost-basis Ichimoku → both → off.',

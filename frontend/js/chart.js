@@ -298,8 +298,8 @@ const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Alt+H high / l
 const DENS_REANCHOR_BARS = 2;
 const AVC_STEPS = ['members', 'va', 'ldiv', 'curve', 'tension'];   // ('dual' out of the cycle; its code kept)   // Shift+A presses over its anchor: then removed ('zones' is a click on 'members')
 const ZM_LEVEL_STEPS = 2;   // Shift+D size step: Shift+click level widths (avwap_zones.js ZM_LEVEL_ATR), then back
-const ZM_STEPS  = ['size', 'osc', 'tape', 'confl'];   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
-const KNOT_STEPS = ['knots', 'combo'];   // Shift+B (avwap_knots.js): its presses over its anchor, then removed
+const ZM_STEPS  = ['size', 'osc', 'pinch', 'tape', 'confl'];   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
+const KNOT_STEPS = ['knots', 'combo', 'gold'];   // Shift+B (avwap_knots.js): its presses over its anchor, then removed
 // Shift+H presses over a pinch's candle step its volume profile through these
 // (avwap_density.js _pinchVpBar): orange; purple / orange (the '<' profile's
 // 'both'); its orange side alone (no indigo bars); liquidity vs volume
@@ -834,6 +834,12 @@ export class ChartManager {
     // Shift+H pinches: their live extremes — the highest-high candle magenta,
     // the lowest-low candle neon green — so the active range stands out.
     for (const d of this._densities ?? []) {
+      if (d.zmap && d.step === 'pinch' && d.a <= n && this._engine) {   // Shift+D's pinch step: both ends, as Shift+H's
+        const top = this._pinchTop(d, n), { hi, lo } = this._pinchExtremes(d.a, top, this._pinchSideAt(d.a, null, top));
+        sigAnchors.set(hi, C_PINCH_CANDLE.hi);
+        sigAnchors.set(lo, C_PINCH_CANDLE.lo);
+        continue;
+      }
       if ((d.cluster || d.zmap) && d.a <= n) { sigAnchors.set(d.a, null); continue; }   // Shift+A / Shift+D: its anchor yellow
       if (!d.pinch || d.a > n || !this._engine) continue;
       const { hi, lo } = this._pinchExtremes(d.a, this._pinchTop(d, n), d.side);
@@ -927,7 +933,8 @@ export class ChartManager {
       if (d.zmap) {
         // Shift+D zone maps (avwap_zones.js): from its anchor to this bar, or to its window's end.
         if (d.a <= n) this._zoneMapList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step === 'tape' && d.tapeView === 'persist' ? 'persist' : d.step,
-          dirTape: d.tapeView === 'dir', sizeView: d.sizeView, levelW: d.levelW, conflView: d.conflView, ichi: (d.oscIchi | 0) % 4 });   // tape clicks: purple / orange → direction → persistence
+          dirTape: d.tapeView === 'dir', sizeView: d.sizeView, levelW: d.levelW, conflView: d.conflView, ichi: (d.oscIchi | 0) % 4, pinchView: d.pinchView,
+          side: d.step === 'pinch' ? this._pinchSideAt(d.a, null, this._pinchTop(d, n)) : undefined });   // pinch step: which end the anchor is, as of its top   // tape clicks: purple / orange → direction → persistence
         continue;
       }
       if (d.cluster) {
@@ -1555,7 +1562,8 @@ export class ChartManager {
   toggleZoneTapeAt(x, y) {
     const hit = this._zoneMapPrim?.hitPart(x, y), id = hit?.id;
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.zmap) : null;
-    if (!d || (d.step !== 'tape' && d.step !== 'size' && d.step !== 'confl' && d.step !== 'osc')) return false;
+    if (!d || (d.step !== 'tape' && d.step !== 'size' && d.step !== 'confl' && d.step !== 'osc' && d.step !== 'pinch')) return false;
+    if (d.step === 'pinch') { d.pinchView = { null: 'amber', amber: 'band', band: 'orange', orange: null }[d.pinchView ?? null]; if (this._curN >= 0) this.reveal(this._curN); return true; }   // tinted clouds → amber bands → bands by angle → orange detail
     if (d.step === 'osc') { d.oscIchi = ((d.oscIchi | 0) + 1) % 4; if (this._curN >= 0) this.reveal(this._curN); return true; }   // off → Ichimoku cloud → cost-basis Ichimoku → both
     if (d.step === 'confl') d.conflView = { base: 'ldiv', ldiv: 'lvn', lvn: null }[d.conflView ?? 'base'];
     else if (d.step === 'tape') d.tapeView = { base: 'dir', dir: 'persist', persist: 'base' }[d.tapeView ?? 'base'];
@@ -1585,7 +1593,7 @@ export class ChartManager {
     } else if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a: i, step: steps[0] });
-      delete live.end; delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView;   // a fresh start: no window, no click view
+      delete live.end; delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView; delete live.pinchView;   // a fresh start: no window, no click view
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a: i, [flag]: true, step: steps[0] });
@@ -1604,13 +1612,14 @@ export class ChartManager {
   setZoneMapRangeAtX(startIdx, x) { this._setAnchoredRangeAtX('zmap', ZM_STEPS, startIdx, x); }
 
   /** Shift+B over a candle: aVWAP knots from it (avwap_knots.js) — where
-   * its fan crosses itself → + the knot levels → removed (KNOT_STEPS);
+   * its fan crosses itself → the combo view → over Shift+D's gold → removed
+   * (KNOT_STEPS);
    * elsewhere it's redrawn from there. */
   toggleKnotAtX(x) { this._toggleAnchoredAtX('knot', KNOT_STEPS, x); }
 
   /** Click at chart-local (x, y) on a Shift+B entry's crossings: its click
-   * view (avwap_knots.js K.view) — dots → links → lines → (the first step
-   * only) grey aVWAPs → dots. True if hit. */
+   * view (avwap_knots.js K.view) — dots → links → lines → (not the combo
+   * step) grey aVWAPs → dots. True if hit. */
   toggleKnotGreyAt(x, y) {
     const id = this._knotPrim?.hitTest(x, y);
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.knot) : null;
@@ -1693,7 +1702,7 @@ export class ChartManager {
     if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a, end, step: steps[0] });
-      delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView;
+      delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView; delete live.pinchView;
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a, end, [flag]: true, step: steps[0] });

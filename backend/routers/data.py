@@ -93,9 +93,9 @@ def ohlcv_tickers_list(timeframe: str):
 def get_ohlcv(ticker: str, timeframe: str, end_date: Optional[str] = None):
     """Return OHLCV bars for a ticker+timeframe as a list of objects."""
     tf = _resolve_tf(timeframe)
-    df = db.load_ticker_df(ticker.upper(), tf)
+    df = db.load_ohlcv(ticker.upper(), tf)
     if df is None:
-        raise HTTPException(status_code=404, detail=f"{ticker} {tf} not found in tickers buffer")
+        raise HTTPException(status_code=404, detail=f"{ticker} {tf} not found in ohlcv")
     if end_date:
         df = df[df['Date'].astype(str) <= end_date]
     records = df[['Date', 'Open', 'High', 'Low', 'Close', 'Volume']].rename(
