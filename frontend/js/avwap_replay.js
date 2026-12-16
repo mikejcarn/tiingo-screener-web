@@ -2175,13 +2175,31 @@ export class DynamicVWAPEngine {
     let best = null, bestDist = Infinity;
     for (const id of this._manualOrder) {
       const entry = typeof id === 'string' ? this._manualSeries[id] : null;
-      if (!entry || entry.kind !== kind || entry.altPair != null) continue;   // Alt+, pairs answer only Alt+,
+      if (!entry || entry.kind !== kind || entry.altPair != null || entry.owned) continue;   // Alt+, pairs answer only Alt+,; Shift+B's own heatmap none
       const dist = Math.min(Math.abs(entry.anchorIdx - barIdx),
         entry.fixedEnd != null ? Math.abs(entry.fixedEnd - barIdx) : Infinity);
       if (dist <= tolerance && dist <= bestDist) { best = entry; bestDist = dist; }
     }
     return best;
   }
+
+  /** Shift+B's combo step (chart.js _syncKnotHeat): its own Ctrl+, heatmap
+   * from anchorIdx (to fixedEnd, or following the current bar), in the
+   * rejection vs acceptance mode with its developing view on (the Shift+click
+   * view). Owned: no key or undo step reaches it (_manualEntryAt skips it);
+   * dropped with dropOwnedHeat. Returns the entry. */
+  createOwnedHeat(anchorIdx, toIdx, fixedEnd = null) {
+    if (anchorIdx == null || anchorIdx < 0 || anchorIdx >= this._bars.length) return null;
+    const entry = this._createManualAnchor(anchorIdx, toIdx, false, 'heat', fixedEnd);
+    entry.owned = true;
+    entry.vpMode = VP_MODE_DIFF;
+    entry.vpDev = true;
+    this._renderManualEntry(anchorIdx, entry);
+    return entry;
+  }
+
+  /** Remove a heatmap made by createOwnedHeat. */
+  dropOwnedHeat(entry) { if (entry) this._dropManualEntry(entry); }
 
   /** Remove a manual entry and its undo step. */
   _dropManualEntry(entry) {

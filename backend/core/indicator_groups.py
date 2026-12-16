@@ -64,6 +64,8 @@ _MATCHERS = {
         'Gap_Down_High', 'Gap_Down_Low', 'Gap_Up_Mitigated', 'Gap_Down_Mitigated',
     ),
     'volume_profile': lambda col: col in ('VolumeProfile', 'VolumeProfile_Data'),
+    # its own pane (osc_panes.knots_panes) — the entry toggles the pane
+    'aVWAP_knots':    lambda col: col in ('KNOTS_Tau', 'KNOTS_Up', 'KNOTS_Down'),
 }
 
 # {indicator_name: segment type key} — matches the 'type' chart.js's

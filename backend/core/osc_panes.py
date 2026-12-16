@@ -158,6 +158,29 @@ def panes_for_columns(columns, params=None, source='oscillators') -> list:
     return panes
 
 
+# The aVWAP knots indicator's own pane (aVWAP_knots.py): the stack-order line
+# over the per-bar crossing bars, teal up / red down. Its id is the
+# indicator's name, so the show/hide entry and the pane's × toggle it.
+KNOTS_UP   = 'rgba(38,166,154,0.85)'
+KNOTS_DOWN = 'rgba(239,83,80,0.85)'
+
+
+def knots_panes(columns, params=None) -> list:
+    """[the aVWAP knots pane] when its columns are present, else []."""
+    cols = ('KNOTS_Tau', 'KNOTS_Up', 'KNOTS_Down')
+    if not all(c in set(columns) for c in cols):
+        return []
+    p = params or {}
+    label = f"aVWAP Knots {p.get('anchor_type', 'either')} {p.get('anchor_periods', 50)} — crossings per candle · stack order"
+    return [{
+        'id': 'aVWAP_knots', 'key': 'aVWAP Knots', 'label': label,
+        'series': [{'col': 'KNOTS_Tau', 'kind': 'line', 'color': C_MAIN, 'width': 1, 'up': C_HIST_UP, 'down': C_HIST_DOWN},
+                   {'col': 'KNOTS_Up', 'kind': 'histogram', 'color': None, 'width': 1, 'up': KNOTS_UP, 'down': KNOTS_DOWN},
+                   {'col': 'KNOTS_Down', 'kind': 'histogram', 'color': None, 'width': 1, 'up': KNOTS_UP, 'down': KNOTS_DOWN}],
+        'refs': [0], 'ref_color': C_REF, 'div': [], 'div_right': 0,
+    }]
+
+
 def pane_columns(source='oscillators') -> dict:
     """{pane key: [its columns]} — for the per-pane show/hide entries."""
     return {key: [_col(source, col) for col, *_ in series] for key, series, _ in PANE_SPECS}

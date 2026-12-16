@@ -32,6 +32,7 @@ import { PocFan, PocFanPrimitive } from './poc_fan.js';
 import { FanDensityPrimitive, pinchStateAt, pinchPair, DENS_BO_MIN_K } from './avwap_density.js';
 import { AvwapClusterPrimitive } from './avwap_cluster.js';
 import { ZoneMapPrimitive, nextSizeView } from './avwap_zones.js';
+import { KnotPrimitive } from './avwap_knots.js';
 import { OBZoneSeries } from './ob_zone_series.js';
 import { FVGZoneSeries } from './fvg_zone_series.js';
 import { GapZoneSeries } from './gap_zone_series.js';
@@ -80,7 +81,7 @@ const C_DOWN = 'rgba(239,83,80,1)';
 //              transparency (CANDLE_VOL_ALPHA_MIN) as ratio → 0; above it it brightens to full volume orange at
 //              CANDLE_RELVOL_FULL×. Black only for a bar with genuinely zero
 //              volume. Candles before the anchor stay standard.
-const CANDLE_MODES        = ['standard', 'sigma', 'relvol', 'vpsplit', 'pulse', 'reject', 'liqvol', 'qqemod'];   // 'lambda' taken out of the cycle (code kept): add it back to restore
+const CANDLE_MODES        = ['standard', 'sigma', 'relvol', 'vpsplit', 'pulse', 'reject', 'liqvol', 'qqemod', 'knots'];   // 'lambda' taken out of the cycle (code kept): add it back to restore
 // 'lambda' — pullback quality vs the preceding push, from the anchor
 // (lambda_ratio.js): each pullback bar by its (speed ratio, volume ratio)
 // quadrant — quiet purple, absorbed teal, thin orange, selling pressure red;
@@ -95,6 +96,29 @@ const CANDLE_MODES        = ['standard', 'sigma', 'relvol', 'vpsplit', 'pulse', 
 // Sliced (Shift+J): a what-if — each price in the quadrant the bar would
 // have had closing there, so the edge inside a candle is the price where the
 // pullback flips from slow to fast.
+// 'knots' — the Shift+B aVWAP knots (avwap_knots.js) of the fan from the
+// anchor, bursts only: a candle is colored when its crossing bar (as its pane
+// shows it: vs the largest up to that candle) reaches past the stack-order
+// line's size |τ| (at least KNOT_C_TANGLED — near 0 any crossing would):
+//   against the structure — a turn through a knot: lime (teal crossings while
+//     the fan is stacked for a fall), magenta (red crossings while it's
+//     stacked for a rise);
+//   with it — continuation through a knot: neon aqua (teal while stacked for
+//     a rise), neon red (red while stacked for a fall).
+// Every other candle a muted grey outline (so plain teal / red can't be taken
+// for a burst).
+const KNOT_C_TANGLED = 0.2;
+const KNOT_C_TAU_MIN = 10;      // colored from this many bars after the anchor (too few lines for an order before)
+const RGB_KNOT_C = { turnUp: '57,255,20', turnDn: '255,0,200', contUp: '0,255,210', contDn: '255,45,45' };
+const C_KNOT_C_QUIET = 'rgba(130,130,130,0.55)';
+// Shift+B's combo step candles (_knotComboTint): the 'liqvol' coloring,
+// lighter so the knot dots read through, and a deeper orange so "both" stands
+// apart from the yellow "liquidity only". Classes as LDIV_CLASS_RGB: none,
+// liquidity (yellow), volume (grey), both (orange).
+const KNOT_COMBO_CANDLE = {
+  rgb: [null, '255,220,50', '160,160,160', '255,95,0'],
+  alphaMin: 0.15, alphaMax: 0.6, dimMax: 0.2, edge: 0.55, dimEdge: 0.3, noneEdge: 'rgba(90,90,90,0.4)',
+};
 const LAMBDA_DOWN_ALPHA = 0.9;
 const LAMBDA_UP_ALPHA   = 0.45;
 const LAMBDA_PUSH_ALPHA = [0.2, 0.5];      // [down, up] push-bar fills — recessive
@@ -275,6 +299,7 @@ const DENS_REANCHOR_BARS = 2;
 const AVC_STEPS = ['members', 'va', 'ldiv', 'curve', 'tension'];   // ('dual' out of the cycle; its code kept)   // Shift+A presses over its anchor: then removed ('zones' is a click on 'members')
 const ZM_LEVEL_STEPS = 2;   // Shift+D size step: Shift+click level widths (avwap_zones.js ZM_LEVEL_ATR), then back
 const ZM_STEPS  = ['size', 'osc', 'tape', 'confl'];   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
+const KNOT_STEPS = ['knots', 'combo'];   // Shift+B (avwap_knots.js): its presses over its anchor, then removed
 // Shift+H presses over a pinch's candle step its volume profile through these
 // (avwap_density.js _pinchVpBar): orange; purple / orange (the '<' profile's
 // 'both'); its orange side alone (no indigo bars); liquidity vs volume
@@ -359,7 +384,7 @@ class CandleSlicePrimitive {
 
   _draw(target) {
     const cm = this._cm;
-    const sl = cm._candleSliced ? cm._candleSlice : null;
+    const sl = cm._candleSliced || cm._knotSliced ? cm._candleSlice : null;   // (Shift+B's combo step slices its own candles)
     if (!sl || !this._chart || !this._series) return;
     const ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
     if (!range) return;
@@ -624,6 +649,8 @@ export class ChartManager {
     this._candles.attachPrimitive(this._avClusterPrim);
     this._zoneMapPrim = new ZoneMapPrimitive(this);   // Shift+D aVWAP density zone maps, draws _zoneMapList
     this._candles.attachPrimitive(this._zoneMapPrim);
+    this._knotPrim = new KnotPrimitive(this);   // Shift+B aVWAP knots, draws _knotList
+    this._candles.attachPrimitive(this._knotPrim);
 
 
     // Overlay series — transparent body, thick wicks/borders at divergence pivot bars
@@ -799,7 +826,7 @@ export class ChartManager {
 
     // Candles with per-bar color overrides
     const bodyTint = this._candleBodyTint(n);   // null in 'standard'
-    const sliced = this._candleSliced && this._candleSlice != null;   // Shift+J slices (set by _candleBodyTint)
+    const sliced = (this._candleSliced || this._knotSliced) && this._candleSlice != null;   // Shift+J slices (set by _candleBodyTint), or Shift+B's combo step's
     // '.' / Shift+. anchors and Alt+. fans (any step of the cycle): their candle solid yellow,
     // or the base color it was clicked to.
     const sigAnchors = this._engine?.dotAnchors?.() ?? new Map();
@@ -890,7 +917,13 @@ export class ChartManager {
     this._fanPinches = [];
     this._avClusterList = [];
     this._zoneMapList = [];
+    this._knotList = [];
     for (const d of this._densities ?? []) {
+      if (d.knot) {
+        // Shift+B aVWAP knots (avwap_knots.js): from its anchor to this bar, or to its window's end.
+        if (d.a <= n) this._knotList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step, view: d.knotView | 0 });
+        continue;
+      }
       if (d.zmap) {
         // Shift+D zone maps (avwap_zones.js): from its anchor to this bar, or to its window's end.
         if (d.a <= n) this._zoneMapList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step === 'tape' && d.tapeView === 'persist' ? 'persist' : d.step,
@@ -954,6 +987,8 @@ export class ChartManager {
     this._fanDensPrim?.update();
     this._avClusterPrim?.update();
     this._zoneMapPrim?.update();
+    this._knotPrim?.update();
+    this._syncKnotHeat();
     for (const [col, series] of Object.entries(this._paneSeries)) {
       series.setData(this._paneData[col].slice(0, n + 1));
     }
@@ -1550,7 +1585,7 @@ export class ChartManager {
     } else if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a: i, step: steps[0] });
-      delete live.end; delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi;   // a fresh start: no window, no click view
+      delete live.end; delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView;   // a fresh start: no window, no click view
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a: i, [flag]: true, step: steps[0] });
@@ -1568,6 +1603,86 @@ export class ChartManager {
   /** ',' then Shift+D: the zone maps over the window — as Shift+A's. */
   setZoneMapRangeAtX(startIdx, x) { this._setAnchoredRangeAtX('zmap', ZM_STEPS, startIdx, x); }
 
+  /** Shift+B over a candle: aVWAP knots from it (avwap_knots.js) — where
+   * its fan crosses itself → + the knot levels → removed (KNOT_STEPS);
+   * elsewhere it's redrawn from there. */
+  toggleKnotAtX(x) { this._toggleAnchoredAtX('knot', KNOT_STEPS, x); }
+
+  /** Click at chart-local (x, y) on a Shift+B entry's crossings: its click
+   * view (avwap_knots.js K.view) — dots → links → lines → (the first step
+   * only) grey aVWAPs → dots. True if hit. */
+  toggleKnotGreyAt(x, y) {
+    const id = this._knotPrim?.hitTest(x, y);
+    const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.knot) : null;
+    if (!d) return false;
+    d.knotView = ((d.knotView | 0) + 1) % (d.step === 'combo' ? 3 : 4);
+    if (this._curN >= 0) this.reveal(this._curN);
+    return true;
+  }
+
+  /** Shift+B's combo step: each such entry owns a Ctrl+, heatmap
+   * (engine.createOwnedHeat — rejection vs acceptance, developing view) from
+   * its anchor (to its window's end, if ranged); made when an entry reaches
+   * the step, dropped when it leaves it or is removed. */
+  _syncKnotHeat() {
+    const eng = this._engine;
+    const want = new Map();
+    for (const d of this._densities ?? []) if (d.knot && d.step === 'combo' && d.a <= this._curN) want.set(d.id, d);
+    this._knotHeats ??= new Map();
+    for (const [id, h] of this._knotHeats) {
+      const d = want.get(id);
+      if (h.engine !== eng || !d || d.a !== h.a || (d.end ?? null) !== h.end) {
+        if (h.engine === eng) eng?.dropOwnedHeat(h.entry);
+        this._knotHeats.delete(id);
+      }
+    }
+    if (!eng) return;
+    for (const [id, d] of want) {
+      if (this._knotHeats.has(id)) continue;
+      const entry = eng.createOwnedHeat(d.a, this._pinchTop(d, this._curN), d.end ?? null);
+      if (entry) this._knotHeats.set(id, { engine: eng, entry, a: d.a, end: d.end ?? null });
+    }
+  }
+
+  /** Shift+B's combo step's candles (see KNOT_COMBO_CANDLE): the
+   * liquidity vs volume coloring from the newest combo entry's anchor, lighter,
+   * with a deeper orange, drawn sliced as Shift+J does (each price inside a
+   * candle by its own level of a CANDLE_SLICE_BINS profile; the body outlined
+   * by the close's level); only while no Shift+K / Shift+N coloring is on. Or
+   * null. */
+  _knotComboTint(n) {
+    const d = [...(this._densities ?? [])].reverse().find(p => p.knot && p.step === 'combo' && p.a <= n);
+    if (!d || !this._engine) return null;
+    const a = d.a, top = this._pinchTop(d, n), K = KNOT_COMBO_CANDLE;
+    const levelOf = lp => p => {
+      const b = Math.min(lp.D.length - 1, Math.floor((p - lp.priceMin) / lp.binSize));
+      if (b < 0) return null;
+      return { rgb: K.rgb[lp.cls[b]], s: lp.max > 0 ? Math.abs(lp.D[b]) / lp.max : 0, vol: lp.D[b] < 0 };
+    };
+    const fillOf = lv => !lv.rgb ? 'rgba(0,0,0,0)'
+      : `rgba(${lv.rgb},${(lv.vol ? K.dimMax * (0.4 + 0.6 * lv.s) : K.alphaMin + (K.alphaMax - K.alphaMin) * lv.s).toFixed(3)})`;
+    const edgeOf = lv => !lv.rgb ? K.noneEdge : `rgba(${lv.rgb},${lv.vol ? K.dimEdge : K.edge})`;
+    const lp = this._engine.liqVolProfile(a, top, CANDLE_SLICE_BINS);
+    if (!lp) return null;
+    const at = levelOf(lp);
+    this._knotSliced = true;
+    this._candleSlice = { from: a, to: top,
+      colorAt: (i, p) => { const lv = at(p); return lv == null ? null : fillOf(lv); },
+      wickAt: (i, p) => { const lv = at(p); return lv == null ? null : edgeOf(lv); },
+      edgeAt: (i, close) => { const lv = at(close); return lv == null ? null : edgeOf(lv); },
+    };
+    return (i, e) => {
+      if (i < a || i > top) return null;
+      const lv = at(e.close);
+      if (lv == null) return null;
+      const edge = edgeOf(lv);
+      return { fill: fillOf(lv), edge, wick: edge };
+    };
+  }
+
+  /** ',' then Shift+B: aVWAP knots over the marked window. */
+  setKnotRangeAtX(startIdx, x) { this._setAnchoredRangeAtX('knot', KNOT_STEPS, startIdx, x); }
+
   _setAnchoredRangeAtX(flag, steps, startIdx, x) {
     const j = this.barIndexAtX(x);
     if (j == null) return;
@@ -1578,7 +1693,7 @@ export class ChartManager {
     if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a, end, step: steps[0] });
-      delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi;
+      delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView;
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a, end, [flag]: true, step: steps[0] });
@@ -1835,6 +1950,7 @@ export class ChartManager {
     const top = this._candleEndIdx != null ? Math.min(this._candleEndIdx, n) : n;
     // Shift+J slices: set below per mode when sliced (CandleSlicePrimitive).
     this._candleSlice = null;
+    this._knotSliced = false;   // set by _knotComboTint
     this._lambda = null;   // set by the 'lambda' mode below, read by _revealLambdaOverlay
     // A profile-based slice colorer: price → its level in a CANDLE_SLICE_BINS
     // profile of [a, top] → levelColor(share of the POC, is the POC).
@@ -1851,6 +1967,7 @@ export class ChartManager {
     this._dist = null;     // set by the Shift+N modes, read by _revealDistOverlay
     this._pocFan = null;   // set by 'dpoc' / 'dpicks', read by PocFanPrimitive
     if (DIST_MODES.includes(this._candleMode) && this._candleMode !== 'standard') return this._distTint(n, top);
+    if (this._candleMode === 'standard') return this._knotComboTint(n);   // Shift+B combo step's own candles, if one is up
     if (this._candleMode === 'sigma') {
       // Hover-set anchor (Shift+K), else the latest stdev-band / manual anchor.
       const ref = this._candleRefIdx != null
@@ -2014,6 +2131,7 @@ export class ChartManager {
         return { fill: c, edge: opaque(c), wick: opaque(c) };
       };
     }
+    if (this._candleMode === 'knots') return this._knotTint(n, top);
     if (this._candleMode === 'pulse') {
       const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
       if (a == null || a > n || !this._engine) return null;
@@ -2072,6 +2190,26 @@ export class ChartManager {
       };
     }
     return null;
+  }
+
+  /** 'knots' candle mode (see RGB_KNOT_C): the bursts in the aVWAP knots
+   * of the fan from the anchor, per candle of [a, top]. */
+  _knotTint(n, top) {
+    const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
+    if (a == null || a > n || !this._engine?._cumVol || !this._knotPrim) return null;
+    const C = this._knotPrim._knots(this._engine, a, top), R = RGB_KNOT_C;
+    const quiet = { fill: 'rgba(0,0,0,0)', edge: C_KNOT_C_QUIET, wick: C_KNOT_C_QUIET };
+    return i => {
+      if (i < a || i > top) return null;
+      const tau = i - a >= KNOT_C_TAU_MIN ? C.tau.get(i) : null;
+      if (tau == null) return quiet;
+      const m = C.maxAt?.get(i) || 0, P = C.per.get(i), U = P && m ? P.up / m : 0, D = P && m ? P.dn / m : 0;
+      const domUp = U >= D, size = Math.max(U, D);
+      if (!(size > Math.max(Math.abs(tau), KNOT_C_TANGLED))) return quiet;
+      const withS = domUp === (tau >= 0);
+      const c = `rgba(${withS ? (domUp ? R.contUp : R.contDn) : (domUp ? R.turnUp : R.turnDn)},1)`;
+      return { fill: c, edge: c, wick: c };
+    };
   }
 
   /** Shift+N 'dpinch' (see DIST_MODES): each bar of [a, top] classed by the

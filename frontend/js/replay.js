@@ -626,6 +626,7 @@ function _wireControls() {
     if (e.shiftKey && chart.widenPinchZoneAt(cx, cy)) return;        // Shift+H pinch: density POC zones wider, their aVWAPs drawn (3 steps → back)
     if (e.shiftKey && chart.widenZoneLevelsAt(cx, cy)) return;       // Shift+D size step: wider density levels (0.25 → 0.5 ATR → back)
     if (!e.shiftKey && chart.toggleZoneTapeAt(cx, cy)) return;       // Shift+D tape: purple / orange ↔ teal / red
+    if (!e.shiftKey && chart.toggleKnotGreyAt(cx, cy)) return;       // Shift+B: a crossing — dots → links → lines (→ grey aVWAPs, first step) → dots
     if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
     if (!chart.toggleProfileAt(cx, cy, e.shiftKey) && !e.shiftKey) chart.toggleFanSrAt(cx, cy);
   });
@@ -811,6 +812,20 @@ function _wireKeys() {
         chartEl.style.cursor = '';
       } else {
         chart.toggleZoneMapAtX(_lastChartX);
+      }
+    }
+    // Shift+B — aVWAP knots from the candle under the mouse (',' first: over
+    // the marked window): where its fan crosses itself → + the knot levels
+    // (avwap_knots.js); again over its anchor removes it.
+    if (e.key === 'B' && !ctrl && !e.altKey) {
+      e.preventDefault();
+      if (_lastChartX == null) return;
+      if (_rangeStartIdx != null) {
+        chart.setKnotRangeAtX(_rangeStartIdx, _lastChartX);
+        _rangeStartIdx = null;
+        chartEl.style.cursor = '';
+      } else {
+        chart.toggleKnotAtX(_lastChartX);
       }
     }
     // Shift+V — same toggle as the Volume row in the show/hide panel.
