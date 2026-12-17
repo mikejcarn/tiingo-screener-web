@@ -181,6 +181,31 @@ def knots_panes(columns, params=None) -> list:
     }]
 
 
+# The EVEREX indicator's own pane (everex.py, a port of RedK's EVEREX): the
+# smoothed relative rate of flow and its signal line over the per-bar flow
+# (result × effort) histogram, with the ±25 control levels.
+EVX_RROF   = 'rgba(0,200,255,1)'
+EVX_SIGNAL = 'rgba(184,184,184,0.7)'
+EVX_UP     = 'rgba(38,166,154,0.55)'
+EVX_DOWN   = 'rgba(239,83,80,0.55)'
+
+
+def everex_panes(columns, params=None) -> list:
+    """[the EVEREX pane] when its columns are present, else []."""
+    cols = ('EVX_RROF', 'EVX_Signal', 'EVX_Flow')
+    if not all(c in set(columns) for c in cols):
+        return []
+    p = params or {}
+    label = f"EVEREX {p.get('length', 10)} {p.get('lookback', 20)} — effort vs result: rate of flow · signal · bar flow"
+    return [{
+        'id': 'everex', 'key': 'EVEREX', 'label': label,
+        'series': [{'col': 'EVX_Flow', 'kind': 'histogram', 'color': None, 'width': 1, 'up': EVX_UP, 'down': EVX_DOWN},
+                   {'col': 'EVX_Signal', 'kind': 'line', 'color': EVX_SIGNAL, 'width': 2},
+                   {'col': 'EVX_RROF', 'kind': 'line', 'color': EVX_RROF, 'width': 2}],
+        'refs': [0, 25, -25], 'ref_color': C_REF, 'div': [], 'div_right': 0,
+    }]
+
+
 def pane_columns(source='oscillators') -> dict:
     """{pane key: [its columns]} — for the per-pane show/hide entries."""
     return {key: [_col(source, col) for col, *_ in series] for key, series, _ in PANE_SPECS}

@@ -66,6 +66,8 @@ _MATCHERS = {
     'volume_profile': lambda col: col in ('VolumeProfile', 'VolumeProfile_Data'),
     # its own pane (osc_panes.knots_panes) — the entry toggles the pane
     'aVWAP_knots':    lambda col: col in ('KNOTS_Tau', 'KNOTS_Up', 'KNOTS_Down'),
+    # its own pane (osc_panes.everex_panes) — the entry toggles the pane
+    'everex':         lambda col: col in ('EVX_RROF', 'EVX_Signal', 'EVX_Flow'),
 }
 
 # {indicator_name: segment type key} — matches the 'type' chart.js's

@@ -33,6 +33,7 @@ import { FanDensityPrimitive, pinchStateAt, pinchPair, DENS_BO_MIN_K } from './a
 import { AvwapClusterPrimitive } from './avwap_cluster.js';
 import { ZoneMapPrimitive, nextSizeView } from './avwap_zones.js';
 import { KnotPrimitive } from './avwap_knots.js';
+import { vpaSignals, vpaBarStats, VPA_RGB, VPA_NAMES, VPA_DESC, VPA_BIAS, VpaLevelPrimitive } from './vpa.js';
 import { OBZoneSeries } from './ob_zone_series.js';
 import { FVGZoneSeries } from './fvg_zone_series.js';
 import { GapZoneSeries } from './gap_zone_series.js';
@@ -50,6 +51,20 @@ const ZONE_SERIES = { ob: OBZoneSeries, fvg: FVGZoneSeries, gap: GapZoneSeries, 
 
 const C_UP   = 'rgba(38,166,154,1)';
 const C_DOWN = 'rgba(239,83,80,1)';
+// Faded candles (click a candle, toggleFaintAt) — and the 'vpa' coloring's
+// non-signal bars: the standard teal / red see-through, so indicator drawings
+// read through the price action (body, then border and wick).
+const FAINT_KEY = 'chartFaintCandles';
+const VPA_TIP_MS = 400;   // the 'vpa' coloring's hover tooltip delay
+// The 'vpa' coloring's levels / direction views (_vpaTint): the span's orange / yellow liquidity vs volume levels.
+const VPA_LEVEL_MIN  = 0.15;          // a level: at least this share of the strongest level's bar
+const VPA_OFF_LEVEL  = 0.3;           // levels view: a signal away from every level drawn at this strength
+const VPA_BAND_ALPHA = [0.06, 0.24];  // band opacity, weakest … strongest
+const VPA_NET_FULL   = 1.5;           // direction view: net bias × strength for full color
+const VPA_NET_MIN    = 0.15;          // …below this share of it, grey (mixed / none)
+const VPA_LEVEL_RGB  = { up: '0,210,160', down: '255,80,80', mixed: '170,170,170' };
+const C_FAINT = { up: { fill: 'rgba(38,166,154,0.22)', edge: 'rgba(38,166,154,0.7)' },
+                  down: { fill: 'rgba(239,83,80,0.22)', edge: 'rgba(239,83,80,0.7)' } };
 // Live candle coloring (Shift+K cycles CANDLE_MODES). 'standard' leaves every
 // existing color path untouched (plain up/down, candle_colors' tint,
 // divergence wicks). The others color the WHOLE candle (border, wick, body)
@@ -81,7 +96,7 @@ const C_DOWN = 'rgba(239,83,80,1)';
 //              transparency (CANDLE_VOL_ALPHA_MIN) as ratio → 0; above it it brightens to full volume orange at
 //              CANDLE_RELVOL_FULL×. Black only for a bar with genuinely zero
 //              volume. Candles before the anchor stay standard.
-const CANDLE_MODES        = ['standard', 'sigma', 'relvol', 'vpsplit', 'pulse', 'reject', 'liqvol', 'qqemod', 'knots'];   // 'lambda' taken out of the cycle (code kept): add it back to restore
+const CANDLE_MODES        = ['standard', 'vpa', 'sigma', 'vpsplit', 'pulse', 'reject', 'liqvol', 'qqemod', 'knots'];   // 'lambda' taken out of the cycle (code kept): add it back to restore
 // 'lambda' — pullback quality vs the preceding push, from the anchor
 // (lambda_ratio.js): each pullback bar by its (speed ratio, volume ratio)
 // quadrant — quiet purple, absorbed teal, thin orange, selling pressure red;
@@ -568,6 +583,7 @@ export class ChartManager {
     this._curN      = -1;
     this._tintEnabled = true;  // candle_colors' color/Fill_Color tint — toggled via setIndicatorVisible
     this._candleMode  = 'standard';   // live candle coloring, see CANDLE_MODES
+    this._faint = localStorage.getItem(FAINT_KEY) === '1';   // faded plain candles (toggleFaintAt), remembered
     this._candleEndIdx = null;        // ranged coloring's end bar (',' then Shift+K), null = to the current bar
     this._candleSliced = false;       // Shift+J: per-price slices instead of whole candles
     this._candleSlice  = null;        // { from, to, colorAt } for CandleSlicePrimitive
@@ -648,6 +664,8 @@ export class ChartManager {
     this._candles.attachPrimitive(this._candleSlicePrim);
     this._pocFanPrim = new PocFanPrimitive(this);   // Shift+N POC fan, draws _pocFan
     this._candles.attachPrimitive(this._pocFanPrim);
+    this._vpaLevelPrim = new VpaLevelPrimitive(this);   // Shift+K 'vpa' levels / direction views, draws _vpaLevels
+    this._candles.attachPrimitive(this._vpaLevelPrim);
     this._fanDensPrim = new FanDensityPrimitive(this);   // Alt+H aVWAP density profiles, draws _fanDensList
     this._candles.attachPrimitive(this._fanDensPrim);
     this._avClusterPrim = new AvwapClusterPrimitive(this);   // Shift+A aVWAP clusters, draws _avClusterList
@@ -900,8 +918,14 @@ export class ChartManager {
       // Live candle mode (Shift+K): whole candle in the mode's color,
       // filled when up, hollow when down.
       const sliceIn = sliced && i >= this._candleSlice.from && i <= this._candleSlice.to;
-      const tint = sliceIn ? { fill: 'rgba(0,0,0,0)', edge: 'rgba(0,0,0,0)', wick: 'rgba(0,0,0,0)' }   // CandleSlicePrimitive draws it
+      let tint = sliceIn ? { fill: 'rgba(0,0,0,0)', edge: 'rgba(0,0,0,0)', wick: 'rgba(0,0,0,0)' }   // CandleSlicePrimitive draws it
         : bodyTint ? bodyTint(i, entry) : null;
+      // Faded candles (a click on a candle, toggleFaintAt): any bar left as a
+      // plain candle — no coloring and no indicator tint — drawn see-through.
+      if (!tint && this._faint && entry.color == null) {
+        const c = entry.close >= entry.open ? C_FAINT.up : C_FAINT.down;
+        tint = { fill: c.fill, edge: c.edge, wick: c.edge };
+      }
       if (tint?.edge) {                  // body carries the mode, wick the direction
         entry.color       = tint.fill;
         entry.borderColor = tint.edge;
@@ -997,6 +1021,7 @@ export class ChartManager {
                              { id: `${d.id}:lo`, parent: d.id, a: lo, top: n, equal: false, view: d.view, rgb: DENS_PAIR_RGB.lo, comparable });
     }
     this._fanDensPrim?.update();
+    this._vpaLevelPrim?.update();
     this._avClusterPrim?.update();
     this._zoneMapPrim?.update();
     this._knotPrim?.update();
@@ -1550,7 +1575,54 @@ export class ChartManager {
    * nextSizeView). True if hit. */
   /** Shift+D size step: its histogram's hover tooltip at (x, y) —
    * { text, ms (its delay, or null for the default) } — or null. */
-  zoneMapTooltipAt(x, y) { return this._zoneMapPrim?.tooltipAt(x, y) ?? null; }
+  zoneMapTooltipAt(x, y) { return this._zoneMapPrim?.tooltipAt(x, y) ?? this._vpaTooltipAt(x, y); }
+
+  /** The 'vpa' coloring's hover tooltip over a signal or confirmation candle
+   * in its span: the signal, its direction and strength, what it means, the
+   * bar's measures, and its confirmation — { text, ms } or null. */
+  _vpaTooltipAt(x, y) {
+    if (this._candleMode !== 'vpa' || !this._vpaCache || !this._engine || this._curN < 0) return null;
+    const view = this._vpaView ?? 'signals';
+    const i = this.barIndexAtX(x);
+    const a = this._candleRefIdx ?? this._engine.referenceAnchorIdx();
+    const top = this._candleEndIdx != null ? Math.min(this._candleEndIdx, this._curN) : this._curN;
+    if (i == null || a == null || i < a || i > top) return null;
+    const LV = this._vpaLevels, clsName = k => (LV.lp.cls[k] === 3 ? 'orange: heavily traded and heavily defended' : 'yellow: brief, heavy stands');
+    const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
+    const onCandle = yH != null && yL != null && y >= yH - 4 && y <= yL + 4;
+    const { sig, str, conf, span } = this._vpaCache, s = onCandle ? sig[i] : 0, cf = onCandle ? conf[i] : 0;
+    if (!s && !cf) {
+      // Direction view: off the candles, a level band — what built it.
+      const p = this._candles.coordinateToPrice(y);
+      if (view !== 'direction' || !LV || p == null) return null;
+      const k = LV.kOf(p);
+      if (!LV.isLevel(k) || p < LV.lp.priceMin || p > LV.lp.priceMin + LV.lp.D.length * LV.lp.binSize) return null;
+      const t = Math.abs(LV.net[k]) / VPA_NET_FULL;
+      const side = t < VPA_NET_MIN ? (LV.count[k] ? 'Mixed — its signals cancel out' : 'No signals traded through it') : LV.net[k] > 0 ? 'Support — built by bullish signals' : 'Resistance — built by bearish signals';
+      return { text: `${side}\nA ${clsName(k)} level near ${p.toFixed(2)}\n${LV.count[k]} signal bar${LV.count[k] === 1 ? '' : 's'} traded through it; net ${LV.net[k] >= 0 ? '+' : ''}${LV.net[k].toFixed(2)} (bias × strength)`, ms: VPA_TIP_MS };
+    }
+    const dir = b => (b > 0 ? 'bullish' : b < 0 ? 'bearish' : 'neutral');
+    const lines = [];
+    if (s) {
+      lines.push(`${VPA_NAMES[s][0].toUpperCase()}${VPA_NAMES[s].slice(1)} — ${dir(VPA_BIAS[s])}, strength ${Math.round(str[i] * 100)}%`);
+      lines.push(VPA_DESC[s]);
+      const m = vpaBarStats(this._engine, i, span);
+      if (m) lines.push(`Volume ${m.vr.toFixed(1)}× ${span != null ? 'the span' : 'the 20-bar'} average (above ${Math.round(m.pct * 100)}% of ${span != null ? 'the span so far' : 'the last 60 bars'}) · range ${m.sp.toFixed(1)} ATR · body ${Math.round(m.body * 100)}% of the range · closed ${Math.round(m.clv * 100)}% up it`);
+      const nx = conf[i + 1];
+      if (i + 1 <= top) lines.push(nx === s ? 'Confirmed by the next bar.' : 'Not confirmed by the next bar.');
+      else lines.push('The next bar hasn\'t printed yet.');
+    }
+    if (cf) {
+      if (s) lines.push('');
+      lines.push(`Confirms the ${VPA_NAMES[cf]} on the bar before (${dir(VPA_BIAS[cf])}): closed its way${[3, 4, 5, 6, 7, 8].includes(cf) ? ' on lower volume' : [13, 14, 15].includes(cf) ? ' on higher volume' : ''}.`);
+    }
+    if (LV && view === 'levels') {
+      const k = LV.levelOn(i);
+      lines.push(k >= 0 ? `On a ${clsName(k)} level.` : 'Away from the orange / yellow levels (dimmed).');
+    }
+    if (span != null) lines.push('(Judged within the span.)');
+    return { text: lines.join('\n'), ms: VPA_TIP_MS };
+  }
 
   /** Shift+click on a Shift+D size step (its histogram or its map /
    * aVWAPs): wider density levels — 0.25 → 0.5 ATR → back to the fine
@@ -1808,6 +1880,115 @@ export class ChartManager {
     return true;
   }
 
+  /** The Shift+K 'vpa' coloring over [anchor, top] (or the ',' range), in
+   * the view a click on a candle in the span steps (_vpaView):
+   *  signals   each signal bar solid in its signal's color, stronger the
+   *            further past its thresholds; confirmations outlined; the rest
+   *            faint; bars outside the span standard.
+   *  levels    the same over the span's liquidity vs volume levels (the '<'
+   *            profile's orange and yellow, as faint bands): a signal on a
+   *            level (its bar trading through one) at full strength, one
+   *            away from every level dimmed (VPA_OFF_LEVEL) — a signal at a
+   *            key level counts.
+   *  direction those levels colored by the signals that traded through
+   *            them: each level's net of their bias × strength — teal where
+   *            bullish signals built it (support), red where bearish ones did
+   *            (resistance), grey where they cancel or none did; the signals
+   *            drawn as in signals.
+   * Rolling windows (as vpa.py), or — Shift+clicked (_vpaSpan) — judged
+   * within the span itself. */
+  _vpaTint(n, top) {
+    const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
+    if (a == null || a > n || !this._engine) return null;
+    const span = this._vpaSpan ? a : null;
+    if (this._vpaCache?.bars !== this._engine._bars || this._vpaCache.span !== span)
+      this._vpaCache = { bars: this._engine._bars, span, ...vpaSignals(this._engine, span) };
+    const { sig, str, conf } = this._vpaCache, view = this._vpaView ?? 'signals';
+    const H = this._engine._highs, L = this._engine._lows;
+    let weight = () => 1;
+    if (view !== 'signals') {
+      const lp = this._engine.liqVolProfile(a, top, CANDLE_REJECT_BINS);
+      if (lp) {
+        const nb = lp.D.length, kOf = p => Math.max(0, Math.min(nb - 1, Math.floor((p - lp.priceMin) / lp.binSize)));
+        // A level: orange (both rank high, class 3) or yellow (liquidity, class 1), strong enough to show.
+        const sOf = k => (lp.max > 0 ? Math.abs(lp.D[k]) / lp.max : 0);
+        const isLevel = k => (lp.cls[k] === 3 || lp.cls[k] === 1) && sOf(k) >= VPA_LEVEL_MIN;
+        const levelOn = i => { let best = -1; for (let k = kOf(L[i]); k <= kOf(H[i]); k++) if (isLevel(k) && (best < 0 || sOf(k) > sOf(best))) best = k; return best; };
+        const band = k => ({ lo: lp.priceMin + k * lp.binSize, hi: lp.priceMin + (k + 1) * lp.binSize });
+        const bands = [];
+        let net = null, count = null;
+        if (view === 'levels') {
+          for (let k = 0; k < nb; k++) if (isLevel(k)) bands.push({ ...band(k), rgb: lp.rgb[lp.cls[k]], alpha: VPA_BAND_ALPHA[0] + (VPA_BAND_ALPHA[1] - VPA_BAND_ALPHA[0]) * sOf(k) });
+          weight = i => (levelOn(i) >= 0 ? 1 : VPA_OFF_LEVEL);
+        } else {
+          net = new Float64Array(nb); count = new Uint16Array(nb);
+          for (let i = a; i <= top; i++) {
+            const b = VPA_BIAS[sig[i]] || 0;
+            if (!b) continue;
+            for (let k = kOf(L[i]); k <= kOf(H[i]); k++) if (isLevel(k)) { net[k] += b * str[i]; count[k]++; }
+          }
+          for (let k = 0; k < nb; k++) {
+            if (!isLevel(k)) continue;
+            const t = Math.min(1, Math.abs(net[k]) / VPA_NET_FULL), side = net[k] > 0 ? VPA_LEVEL_RGB.up : VPA_LEVEL_RGB.down;
+            const rgb = t < VPA_NET_MIN ? VPA_LEVEL_RGB.mixed : side;
+            bands.push({ ...band(k), rgb, alpha: (VPA_BAND_ALPHA[0] + (VPA_BAND_ALPHA[1] - VPA_BAND_ALPHA[0]) * Math.max(t, 0.3)) * (0.6 + 0.4 * sOf(k)) });
+          }
+        }
+        this._vpaLevels = { from: a, to: top, bands, lp, kOf, isLevel, sOf, levelOn, net, count };
+      }
+    }
+    return (i, entry) => {
+      if (i < a || i > top) return null;
+      const s = sig[i], w = weight(i);
+      if (!s && conf[i]) {
+        // Confirms the signal on the bar before: that signal's color as a
+        // solid outline over a light fill — the follow-through.
+        const rgb = VPA_RGB[conf[i]];
+        return { fill: `rgba(${rgb},${(0.15 * w).toFixed(3)})`, edge: `rgba(${rgb},${w})`, wick: `rgba(${rgb},${w})` };
+      }
+      if (!s) {
+        const c = entry.close >= entry.open ? C_FAINT.up : C_FAINT.down;
+        return { fill: c.fill, edge: c.edge, wick: c.edge };
+      }
+      const rgb = VPA_RGB[s];
+      return { fill: `rgba(${rgb},${((0.35 + 0.65 * str[i]) * w).toFixed(3)})`, edge: `rgba(${rgb},${Math.max(w, 0.4)})`, wick: `rgba(${rgb},${Math.max(w, 0.4)})` };
+    };
+  }
+
+  /** Click at chart-local (x, y) on a candle inside the HVN / LVN split
+   * coloring's span ('vpsplit'): switch it to relative volume ('relvol',
+   * out of the Shift+K cycle) and back. True if one was hit. */
+  clickVpsplitAt(x, y) {
+    if (this._candleMode !== 'vpsplit' || !this._engine || this._curN < 0) return false;
+    const i = this.barIndexAtX(x);
+    const a = this._candleRefIdx ?? this._engine.referenceAnchorIdx();
+    const top = this._candleEndIdx != null ? Math.min(this._candleEndIdx, this._curN) : this._curN;
+    if (i == null || a == null || i < a || i > top) return false;
+    const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
+    if (yH == null || yL == null || y < yH - 4 || y > yL + 4) return false;
+    this._vpsplitRelvol = !this._vpsplitRelvol;
+    this.reveal(this._curN);
+    return true;
+  }
+
+  /** Click at chart-local (x, y) on a candle inside the 'vpa' coloring's
+   * span: step its view — signals → levels → direction → signals (_vpaTint);
+   * with shift, switch its judging between rolling windows and the span
+   * itself (see vpa.js). True if one was hit. */
+  clickVpaAt(x, y, shift = false) {
+    if (this._candleMode !== 'vpa' || !this._engine || this._curN < 0) return false;
+    const i = this.barIndexAtX(x);
+    const a = this._candleRefIdx ?? this._engine.referenceAnchorIdx();
+    const top = this._candleEndIdx != null ? Math.min(this._candleEndIdx, this._curN) : this._curN;
+    if (i == null || a == null || i < a || i > top) return false;
+    const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
+    if (yH == null || yL == null || y < yH - 4 || y > yL + 4) return false;
+    if (shift) this._vpaSpan = !this._vpaSpan;
+    else this._vpaView = { signals: 'levels', levels: 'direction', direction: 'signals' }[this._vpaView ?? 'signals'];
+    this.reveal(this._curN);
+    return true;
+  }
+
   /** Click at chart-local (x, y) on a '.' / Shift+. anchor or Alt+. fan candle: its next base color. True if one was hit. */
   cycleAnchorColorAt(x, y) {
     const hit = !!this._engine?.cycleAnchorColorAt(x, y);
@@ -1816,6 +1997,22 @@ export class ChartManager {
   }
 
   /** Click at chart-local (x, y) on a Ctrl+. ranked fan: toggle its support / resistance coloring. True if one was hit. */
+  /** Click at chart-local (x, y) on a candle (within its high–low): plain
+   * candles faded (see-through, so drawings read through the price action)
+   * ↔ normal, remembered. Last in the click chain — anything else under the
+   * click goes first. True if a candle was hit. */
+  toggleFaintAt(x, y) {
+    if (!this._engine || this._curN < 0) return false;
+    const i = this.barIndexAtX(x);
+    if (i == null || i > this._curN) return false;
+    const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
+    if (yH == null || yL == null || y < yH - 4 || y > yL + 4) return false;
+    this._faint = !this._faint;
+    try { localStorage.setItem(FAINT_KEY, this._faint ? '1' : '0'); } catch {}
+    this.reveal(this._curN);
+    return true;
+  }
+
   toggleFanSrAt(x, y) {
     const hit = !!this._engine?.toggleFanSrAt(x, y);
     if (hit) this._refreshCandleTint();
@@ -1964,6 +2161,7 @@ export class ChartManager {
     const top = this._candleEndIdx != null ? Math.min(this._candleEndIdx, n) : n;
     // Shift+J slices: set below per mode when sliced (CandleSlicePrimitive).
     this._candleSlice = null;
+    this._vpaLevels = null;     // set by the 'vpa' levels / direction views (_vpaTint), drawn by VpaLevelPrimitive
     this._knotSliced = false;   // set by _knotComboTint
     this._lambda = null;   // set by the 'lambda' mode below, read by _revealLambdaOverlay
     // A profile-based slice colorer: price → its level in a CANDLE_SLICE_BINS
@@ -1982,6 +2180,7 @@ export class ChartManager {
     this._pocFan = null;   // set by 'dpoc' / 'dpicks', read by PocFanPrimitive
     if (DIST_MODES.includes(this._candleMode) && this._candleMode !== 'standard') return this._distTint(n, top);
     if (this._candleMode === 'standard') return this._knotComboTint(n);   // Shift+B combo step's own candles, if one is up
+    if (this._candleMode === 'vpa') return this._vpaTint(n, top);
     if (this._candleMode === 'sigma') {
       // Hover-set anchor (Shift+K), else the latest stdev-band / manual anchor.
       const ref = this._candleRefIdx != null
@@ -2010,7 +2209,9 @@ export class ChartManager {
         return { fill: fillOf(z), edge, wick: edge };
       };
     }
-    if (this._candleMode === 'vpsplit') {
+    // The HVN / LVN split's click view (_vpsplitRelvol, clickVpsplitAt):
+    // relative volume instead — the 'relvol' branch below.
+    if (this._candleMode === 'vpsplit' && !this._vpsplitRelvol) {
       const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
       if (a == null || a > n || !this._engine) return null;
       if (this._candleSliced) vpSlices(a, (sh, isPoc) => isPoc ? C_CANDLE_POC
@@ -2160,7 +2361,7 @@ export class ChartManager {
         };
       };
     }
-    if (this._candleMode === 'relvol') {
+    if (this._candleMode === 'relvol' || (this._candleMode === 'vpsplit' && this._vpsplitRelvol)) {
       const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
       if (a == null || a > n) return null;
       if (!this._volCum) {

@@ -628,7 +628,11 @@ function _wireControls() {
     if (!e.shiftKey && chart.toggleZoneTapeAt(cx, cy)) return;       // Shift+D tape: purple / orange ↔ teal / red
     if (!e.shiftKey && chart.toggleKnotGreyAt(cx, cy)) return;       // Shift+B: a crossing — dots → links → lines (→ grey aVWAPs, first step) → dots
     if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
-    if (!chart.toggleProfileAt(cx, cy, e.shiftKey) && !e.shiftKey) chart.toggleFanSrAt(cx, cy);
+    if (chart.clickVpaAt(cx, cy, e.shiftKey)) return;
+    if (!e.shiftKey && chart.clickVpsplitAt(cx, cy)) return;        // Shift+K HVN / LVN split: a candle in its span — ↔ relative volume                // Shift+K vpa: a candle in its span — click: signals → levels → direction; Shift+click: rolling ↔ span-relative
+    if (chart.toggleProfileAt(cx, cy, e.shiftKey) || e.shiftKey) return;
+    if (chart.toggleFanSrAt(cx, cy)) return;
+    chart.toggleFaintAt(cx, cy);   // last: a plain click on a candle fades / restores the candles
   });
 
   window.addEventListener('mousemove', (e) => {
