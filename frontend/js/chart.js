@@ -109,7 +109,12 @@ const CANDLE_MODES        = ['standard', 'sigma', 'relvol', 'vpsplit', 'pulse', 
 // for a burst).
 const KNOT_C_TANGLED = 0.2;
 const KNOT_C_TAU_MIN = 10;      // colored from this many bars after the anchor (too few lines for an order before)
-const RGB_KNOT_C = { turnUp: '57,255,20', turnDn: '255,0,200', contUp: '0,255,210', contDn: '255,45,45' };
+const RGB_KNOT_C = { turnUp: '57,255,20', turnDn: '255,0,200', contUp: '0,255,210', contDn: '255,45,45', plainUp: '38,166,154', plainDn: '239,83,80' };
+const KNOT_C_BUILD = [0.12, 0.5];          // a bar's crossings short of a burst: fill opacity, none → nearly there
+const KNOT_C_SLICE_ATR = 0.1;              // sliced: crossings by price in levels this × ATR(14)…
+const KNOT_C_SLICE_FULL = 0.25;            // …a level full strength at this share of the largest bar's weight so far…
+const KNOT_C_SLICE_ALPHA = [0.35, 1];      // …its opacity, weak → full…
+const C_KNOT_C_SLICE_BG = 'rgba(130,130,130,0.14)';   // …the rest of the candle faint grey
 const C_KNOT_C_QUIET = 'rgba(130,130,130,0.55)';
 // Shift+B's combo step candles (_knotComboTint): the 'liqvol' coloring,
 // lighter so the knot dots read through, and a deeper orange so "both" stands
@@ -2201,23 +2206,77 @@ export class ChartManager {
     return null;
   }
 
-  /** 'knots' candle mode (see RGB_KNOT_C): the bursts in the aVWAP knots
-   * of the fan from the anchor, per candle of [a, top]. */
+  /** 'knots' candle mode (see RGB_KNOT_C): the aVWAP knots of the fan from
+   * the anchor, per candle of [a, top], each bar's crossings classed against
+   * the fan's stack order τ as of that bar — with it (continuation: neon
+   * aqua up, neon red down) or against it (a turn: lime up, magenta down).
+   * Whole (Shift+K): a burst (the bar's crossings, as a share of the
+   * largest bar's so far, past |τ|, at least KNOT_C_TANGLED) solid; a bar
+   * with crossings short of that filled faintly in its class, stronger the
+   * nearer it came (KNOT_C_BUILD); no crossings, a grey outline. Sliced
+   * (Shift+J): each price inside the candle by the crossings at that price
+   * that bar (KNOT_C_SLICE_ATR levels), stronger the more weight there; the
+   * rest faint grey, the body outlined in its class on a burst, else grey. */
   _knotTint(n, top) {
     const a = this._candleRefIdx ?? this._engine?.referenceAnchorIdx();
     if (a == null || a > n || !this._engine?._cumVol || !this._knotPrim) return null;
-    const C = this._knotPrim._knots(this._engine, a, top), R = RGB_KNOT_C;
+    const E = this._engine, C = this._knotPrim._knots(E, a, top), R = RGB_KNOT_C;
     const quiet = { fill: 'rgba(0,0,0,0)', edge: C_KNOT_C_QUIET, wick: C_KNOT_C_QUIET };
+    const tauAt = i => (i - a >= KNOT_C_TAU_MIN ? C.tau.get(i) ?? null : null);
+    // The class color of a crossing (or a bar's dominant side) at bar i.
+    const rgbOf = (i, up) => {
+      const tau = tauAt(i);
+      if (tau == null) return up ? R.plainUp : R.plainDn;
+      return up === (tau >= 0) ? (up ? R.contUp : R.contDn) : (up ? R.turnUp : R.turnDn);
+    };
+    // The whole bar: { rgb, k } — k 1 for a burst, KNOT_C_BUILD's range short of one — or null.
+    const barClass = i => {
+      const m = C.maxAt?.get(i) || 0, P = C.per.get(i);
+      if (!P || !m || !(P.up + P.dn > 0)) return null;
+      const U = P.up / m, D = P.dn / m, up = U >= D, size = Math.max(U, D);
+      const th = Math.max(Math.abs(tauAt(i) ?? 0), KNOT_C_TANGLED);
+      const k = size > th ? 1 : KNOT_C_BUILD[0] + (KNOT_C_BUILD[1] - KNOT_C_BUILD[0]) * Math.min(1, size / th);
+      return { rgb: rgbOf(i, up), k };
+    };
+    if (this._candleSliced) {
+      // Per bar: its crossings by price level, each level's up and down weight.
+      let SC = this._knotSliceCache;
+      if (!SC || SC.C !== C) SC = this._knotSliceCache = { C, at: new Map(), nx: 0 };
+      const atrA = E._getAtr(14);
+      const levelsAt = i => {
+        if (SC.at.has(i)) return SC.at.get(i);
+        const bw = atrA[i] > 0 ? atrA[i] * KNOT_C_SLICE_ATR : 0, L = new Map();
+        if (bw > 0) {
+          // C.xs is in bar order: binary-search the first crossing of bar i.
+          let lo = 0, hi = C.xs.length;
+          while (lo < hi) { const md = (lo + hi) >> 1; if (C.xs[md].x <= i - 1) lo = md + 1; else hi = md; }
+          for (let k = lo; k < C.xs.length && C.xs[k].x <= i; k++) {
+            const X = C.xs[k], b = Math.floor(X.p / bw), r = L.get(b) ?? L.set(b, { up: 0, dn: 0 }).get(b);
+            if (X.up) r.up += X.w; else r.dn += X.w;
+          }
+        }
+        const out = { bw, L };
+        SC.at.set(i, out);
+        return out;
+      };
+      const sliceAt = (i, p) => {
+        if (i < a || i > top) return null;
+        const { bw, L } = levelsAt(i), m = C.maxAt?.get(i) || 0;
+        const r = bw > 0 && m > 0 ? L.get(Math.floor(p / bw)) : null;
+        if (!r) return C_KNOT_C_SLICE_BG;
+        const w = r.up + r.dn, f = Math.min(1, w / (m * KNOT_C_SLICE_FULL));
+        return `rgba(${rgbOf(i, r.up >= r.dn)},${(KNOT_C_SLICE_ALPHA[0] + (KNOT_C_SLICE_ALPHA[1] - KNOT_C_SLICE_ALPHA[0]) * f).toFixed(3)})`;
+      };
+      this._candleSlice = { from: a, to: top, colorAt: sliceAt, wickAt: sliceAt,
+        edgeAt: i => { const c = barClass(i); return c?.k === 1 ? `rgba(${c.rgb},1)` : C_KNOT_C_QUIET; } };   // bursts outlined in their class, the rest grey
+    }
     return i => {
       if (i < a || i > top) return null;
-      const tau = i - a >= KNOT_C_TAU_MIN ? C.tau.get(i) : null;
-      if (tau == null) return quiet;
-      const m = C.maxAt?.get(i) || 0, P = C.per.get(i), U = P && m ? P.up / m : 0, D = P && m ? P.dn / m : 0;
-      const domUp = U >= D, size = Math.max(U, D);
-      if (!(size > Math.max(Math.abs(tau), KNOT_C_TANGLED))) return quiet;
-      const withS = domUp === (tau >= 0);
-      const c = `rgba(${withS ? (domUp ? R.contUp : R.contDn) : (domUp ? R.turnUp : R.turnDn)},1)`;
-      return { fill: c, edge: c, wick: c };
+      const c = barClass(i);
+      if (!c) return quiet;
+      if (c.k === 1) { const s = `rgba(${c.rgb},1)`; return { fill: s, edge: s, wick: s }; }
+      const edge = `rgba(${c.rgb},${c.k.toFixed(3)})`;
+      return { fill: `rgba(${c.rgb},${c.k.toFixed(3)})`, edge, wick: edge };
     };
   }
 
