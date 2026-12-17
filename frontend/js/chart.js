@@ -1855,10 +1855,15 @@ export class ChartManager {
     if (i == null || i > this._curN) return false;
     const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
     if (yH == null || yL == null || y < yH - 4 || y > yL + 4) return false;
-    this._faint = !this._faint;
-    try { localStorage.setItem(FAINT_KEY, this._faint ? '1' : '0'); } catch {}
-    this.reveal(this._curN);
+    this._engine.pushUndoStep({ faint: { prev: this._faint } });   // Shift+X / Ctrl+Z switches it back
+    this._setFaint(!this._faint);
     return true;
+  }
+
+  _setFaint(on) {
+    this._faint = on;
+    try { localStorage.setItem(FAINT_KEY, on ? '1' : '0'); } catch {}
+    if (this._curN >= 0) this.reveal(this._curN);
   }
 
   toggleFanSrAt(x, y) {
@@ -1873,6 +1878,10 @@ export class ChartManager {
     const r = this._engine.undoManualAnchor();
     if (r?.candle) {                         // a Shift+K step — restore the state before it
       this._setCandleState(r.candle.mode, r.candle.refIdx, r.candle.endIdx, !!r.candle.sliced);
+      return null;
+    }
+    if (r?.faint) {                          // a candle click's fading — switch it back
+      this._setFaint(r.faint.prev);
       return null;
     }
     if (r?.density) {                        // a Alt+H profile — remove it (a redrawn Shift+H pinch: restore it as it was)
