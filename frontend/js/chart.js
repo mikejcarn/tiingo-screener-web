@@ -426,6 +426,7 @@ const TERR_WICK_NEW = 3;     // the wick beyond the previous bar's range: bold (
 // 'ctri': the two body triangles' shared base, CTRI_BASE of the slot wide, on
 // the bar's (H + L + C) / 3.
 const CTRI_BASE    = 0.75;
+const CTRI_WICK_W  = 2;      // its wick line's width (px)
 // 'wave': one cubic per bar (_waveTurns), WAVE_SAMPLES points along it,
 // drawn as a thin line (WAVE_THIN of the slot, held to WAVE_THIN_PX) so the
 // curve's movement reads clearly.
@@ -639,14 +640,27 @@ CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to
         // close lie either side of the level, else the triangle to the farther
         // of them (the nearer one sits inside it).
         const above = Math.min(yO, yC, yT), below = Math.max(yO, yC, yT);
-        if (wick) { ctx.fillStyle = wick; _splitWick(ctx, x, yH, yL, above, below, 1); }   // the wick, around the shape
+        // The wick, around the shape: centred on the same x as the triangles'
+        // tips (not pixel-rounded, so it can't sit half a pixel off them) and
+        // run 1.5 px into each tip, so line and body always meet.
+        if (wick) {
+          ctx.fillStyle = wick;
+          const hi = Math.min(yH, yL), lo = Math.max(yH, yL), ov = 1.5;
+          const ww = CTRI_WICK_W;
+          if (above - hi > 0.5) ctx.fillRect(x - ww / 2, hi, ww, Math.min(above + ov, below) - hi);
+          if (lo - below > 0.5) ctx.fillRect(x - ww / 2, Math.max(below - ov, above), ww, lo - Math.max(below - ov, above));
+        }
         ctx.beginPath();
         ctx.moveTo(x - half, yT);
         if (above < yT - 0.5) ctx.lineTo(x, above);
         ctx.lineTo(x + half, yT);
         if (below > yT + 0.5) ctx.lineTo(x, below);
         ctx.closePath();
-        _fillStroke(ctx, fill, edge);
+        // Filled, then bordered at the wick's own width (round joins), so the
+        // body's outline and the line running out of its tips are one weight.
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        const bc = edge || fill;
+        if (bc) { ctx.strokeStyle = bc; ctx.lineWidth = CTRI_WICK_W; ctx.lineJoin = 'round'; ctx.stroke(); ctx.lineJoin = 'miter'; }
         continue;
       }
       // terr: dim inside the previous bar's range, solid outside it.
