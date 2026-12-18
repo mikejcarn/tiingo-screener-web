@@ -392,7 +392,7 @@ function _candleBodyWidth(barSpacing, pr) {
 export const CANDLE_STYLES = [
   { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
   { id: 'equivol',  label: 'Equivolume', desc: "Candlevolume: each candle's width shows its volume against the 50-bar average before it — thin when quiet, about half a slot at the average, nearly touching its neighbours at 2× and above" },
-  { id: 'tri',      label: 'Triangles', desc: "The body as a line from open to close; each wick as a triangle pointing in at the body — its base at the high or the low, its tip on the body's end — so long wicks read as tall wedges, widest where price was pushed back" },
+  { id: 'tri',      label: 'Triangles', desc: "The body as a line from open to close; the wick on the candle's side as a triangle pointing in at the body — an up candle's lower wick (its base at the low), a down candle's upper wick (at the high), widest where price was pushed back — and the other wick the same shape as a hollow loop (outline only)" },
   { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the wick a line, the body two triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level); teal on an up day, red on a down day" },
   { id: 'terr',     label: 'New territory', desc: "Each candle bright where it reached prices outside the previous bar's range, dim where it only revisited them — exploring (imbalance) vs rotating (balance)" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
@@ -414,6 +414,7 @@ const TRI_BASE    = 0.7;
 const TRI_BODY    = 0.12;
 const TRI_BODY_PX = [1.5, 4];
 const TRI_ROUND   = 0.6;   // the wedges' domed ends: corners dropped this × the half-base (≤ 45% of the wedge)
+const TRI_SOFT    = 0.35;  // every corner of a candle softened over this × the half-base (≤ 45% of a side)
 // 'terr': the part of each
 // candle inside the previous bar's range with its fill at TERR_DIM opacity,
 // its border at TERR_EDGE and its wick faint (TERR_WICK_DIM); beyond that
@@ -792,9 +793,11 @@ CandleStylePrimitive.prototype._drawRibbon2 = function (target, bars, from, to, 
   });
 };
 
-/** 'tri' style (TRI_*): the body a line open → close, each wick a triangle
- * pointing in at the body — its base at the high (upper wick) or the low
- * (lower wick), its tip on the body's end — in the bar's colors (its edge,
+/** 'tri' style (TRI_*): the body a line open → close; the wick on the
+ * candle's own side a filled triangle pointing in at the body — an up
+ * candle's lower wick (its base at the low), a down candle's upper wick (at
+ * the high), its tip on the body's end — and the other wick the same shape
+ * as a hollow loop (outlined only); in the bar's colors (its edge,
  * else wick / fill), so the Shift+K colorings carry over. */
 CandleStylePrimitive.prototype._drawTriangles = function (target, bars, from, to, ts, series, spacing) {
   target.useMediaCoordinateSpace(({ context: ctx }) => {
@@ -814,22 +817,98 @@ CandleStylePrimitive.prototype._drawTriangles = function (target, bars, from, to
       // filled in the body color, bordered in the edge color (so faded
       // candles read as the plain ones do: see-through fill, clear outline).
       const half = Math.max(bw / 2, spacing * TRI_BASE / 2), tip = bw / 2;
+      // The wick on the candle's own side a solid wedge — an up candle's
+      // lower wick (buyers pushed it back up), a down candle's upper one —
+      // the other the same wedge as a hollow loop. The whole candle is ONE
+      // shape: both wedges and the body line in a single outline, with the
+      // loop's opening as a second contour inside it. Filled once (even-odd,
+      // so the opening stays empty) and bordered once — no seams, no
+      // overlapping paint, and a faded candle's loop is the same see-through
+      // fill and clear border as the rest of it.
+      const up = b.close >= b.open;
       const upW = yTop - yH > 0.5, loW = yL - yBot > 0.5;
       // Each wedge's wide end a dome, not a flat cap: its peak exactly at the
       // high (low) in the middle, its corners dropped dU (dL) toward the body —
       // a quadratic with its control as far past the extreme as the corners
       // sit inside it peaks right on the extreme, never past it.
       const dU = Math.min(half * TRI_ROUND, (yTop - yH) * 0.45), dL = Math.min(half * TRI_ROUND, (yL - yBot) * 0.45);
+      // Every corner softened (_softCorner): where a wedge meets the line,
+      // and where its sides meet the dome — TRI_SOFT of the half-base.
+      const k = half * TRI_SOFT, ym = (yTop + yBot) / 2;
+      const P = (px, py) => ({ x: px, y: py }), M = P(x + tip, ym), Ml = P(x - tip, ym);
       ctx.beginPath();
-      if (upW) { ctx.moveTo(x - half, yH + dU); ctx.quadraticCurveTo(x, yH - dU, x + half, yH + dU); } else ctx.moveTo(x + tip, yTop);
-      ctx.lineTo(x + tip, yTop); ctx.lineTo(x + tip, yBot);
-      if (loW) { ctx.lineTo(x + half, yL - dL); ctx.quadraticCurveTo(x, yL + dL, x - half, yL - dL); }
-      ctx.lineTo(x - tip, yBot); ctx.lineTo(x - tip, yTop);
+      ctx.moveTo(M.x, M.y);
+      if (loW) {
+        const MR = P(x + tip, yBot), DR = P(x + half, yL - dL), Q = P(x, yL + dL), DL = P(x - half, yL - dL), ML = P(x - tip, yBot);
+        _softCorner(ctx, MR, M, DR, k);
+        const T = _softCorner(ctx, DR, MR, Q, k);
+        ctx.quadraticCurveTo(x, 2 * yL - T.y, 2 * x - T.x, T.y);   // the dome, still peaking on the low
+        _softCorner(ctx, DL, Q, ML, k);
+        _softCorner(ctx, ML, DL, Ml, k);
+      } else { ctx.lineTo(x + tip, yBot); ctx.lineTo(x - tip, yBot); }
+      if (upW) {
+        const NL = P(x - tip, yTop), CL = P(x - half, yH + dU), Q = P(x, yH - dU), CR = P(x + half, yH + dU), NR = P(x + tip, yTop);
+        _softCorner(ctx, NL, Ml, CL, k);
+        const T = _softCorner(ctx, CL, NL, Q, k);
+        ctx.quadraticCurveTo(x, 2 * yH - T.y, 2 * x - T.x, T.y);   // the dome, still peaking on the high
+        _softCorner(ctx, CR, Q, NR, k);
+        _softCorner(ctx, NR, CR, M, k);
+      } else { ctx.lineTo(x - tip, yTop); ctx.lineTo(x + tip, yTop); }
       ctx.closePath();
-      _fillStroke(ctx, fill, edge);
+      if (up ? upW : loW) _triLoopHole(ctx, x, up ? yTop : yBot, up ? yH : yL, up ? 1 : -1, half, tip, up ? dU : dL, bw, k);
+      if (fill) { ctx.fillStyle = fill; ctx.fill('evenodd'); }
+      if (edge && edge !== fill) { ctx.strokeStyle = edge; ctx.lineWidth = 1; ctx.lineJoin = 'round'; ctx.stroke(); ctx.lineJoin = 'miter'; }
+      else if (!fill && edge) { ctx.fillStyle = edge; ctx.fill('evenodd'); }
     }
   });
 };
+
+/** The Triangles loop's opening, added to the current path as its own
+ * contour: the wedge from the body's end yE out to the extreme yX (sg +1: it
+ * rises from yE to a high above, −1: it hangs to a low below), shrunk inward
+ * by the band width t on every side — its sides parallel to the wedge's, so
+ * the band is equally thick all round, its point where those two offset
+ * sides meet, its dome t inside the outer dome. It shrinks smoothly to
+ * nothing as the wedge gets small, rather than switching off at a size. */
+function _triLoopHole(ctx, x, yE, yX, sg, half, tip, d, t, k = 0) {
+  // Local coordinates: lx across (0 = the candle's middle), u out from the
+  // body's end toward the extreme; y = yE − sg·u.
+  const L = sg * (yE - yX), uc = L - d;   // the extreme, the dome's corners
+  const wx = half - tip, wu = uc, wl = Math.hypot(wx, wu);
+  if (wx <= 0 || wl <= 0) return;
+  // The right side, offset t inward (its inward normal is (−wu, wx)/wl).
+  const qx = tip - t * wu / wl, qu = t * wx / wl;
+  const at = u => qx + (u - qu) * wx / wu;   // the offset side's lx at height u
+  const uApex = qu - qx * wu / wx;           // where it reaches the middle
+  const uHc = uc - t * 0.5;                  // the opening's corners, just below the outer ones
+  const xHc = at(uHc);
+  if (!(xHc > 0.25) || uHc - uApex < 0.5) return;   // no room left inside
+  const uPeak = Math.max(uHc, L - t), uCtl = 2 * uPeak - uHc;
+  const Y = u => yE - sg * u;
+  // Its corners softened as the outline's are (by k, a little less).
+  const A = { x, y: Y(uApex) }, R = { x: x + xHc, y: Y(uHc) }, Q = { x, y: Y(uCtl) }, Lc = { x: x - xHc, y: Y(uHc) };
+  const kh = k * 0.7;
+  ctx.moveTo((A.x + R.x) / 2, (A.y + R.y) / 2);
+  const T = _softCorner(ctx, R, A, Q, kh);
+  ctx.quadraticCurveTo(x, 2 * Y(uPeak) - T.y, 2 * x - T.x, T.y);
+  _softCorner(ctx, Lc, Q, A, kh);
+  _softCorner(ctx, A, Lc, R, kh);
+  ctx.closePath();
+}
+
+/** A softened corner at V on the current path, coming from A and leaving
+ * toward B: a line to k short of V, then a quadratic with V as its control
+ * to k along toward B (k at most 45% of either side). Returns that end. */
+function _softCorner(ctx, V, A, B, k) {
+  const ax = A.x - V.x, ay = A.y - V.y, bx = B.x - V.x, by = B.y - V.y;
+  const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+  const kk = Math.min(k, la * 0.45, lb * 0.45);
+  if (!(kk > 0.05)) { ctx.lineTo(V.x, V.y); return { x: V.x, y: V.y }; }
+  const tin = { x: V.x + ax / la * kk, y: V.y + ay / la * kk }, tout = { x: V.x + bx / lb * kk, y: V.y + by / lb * kk };
+  ctx.lineTo(tin.x, tin.y);
+  ctx.quadraticCurveTo(V.x, V.y, tout.x, tout.y);
+  return tout;
+}
 
 /** The wave's cubic for one bar, over t ∈ [0, 1] across its slot. A cubic
  * whose turns are at t1 < t2 with values y1, y2 is exactly
