@@ -396,11 +396,11 @@ export const CANDLE_STYLES = [
   { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the wick a line, the body two triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level); teal on an up day, red on a down day" },
   { id: 'terr',     label: 'New territory', desc: "Each candle bright where it reached prices outside the previous bar's range, dim where it only revisited them — exploring (imbalance) vs rotating (balance)" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
-  { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to switch between plain (grey glow, white dots) and color (glow and dots teal / red too, their strength and the dots' size by volume)" },
+  { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: lines (the default — thin grey high / low curves, the cost-basis line and a ring at each close, teal / red by control, no cloud; strength and ring size by volume) → stems (no grey curves: each day's wick a teal / red line straight up and down from its ring, over the filled cloud) → pins (no ribbon at all: each day a thin wick high to low, a thick stroke from its close to its cost basis, and a filled dot at the close, all teal / red, stronger and the dot bigger on heavier days) → plain (grey glow, a faint white line through the closes, dots sized by volume, teal / red by close vs cost basis, and at each close a white circle reaching its cost basis) → color (glow and dots teal / red too, their strength and the dots' size by volume)" },
 ];
 const CANDLE_STYLE_IDS = CANDLE_STYLES.map(s => s.id);
 const CANDLE_STYLE_KEY = 'chartCandleStyle';
-const RIBBON_COLOR_KEY = 'chartRibbonColor';
+const RIBBON_VIEW_KEY  = 'chartRibbonView';    // its click view: 'lines' (default) → 'stems' → 'pins' → 'plain' → 'color'
 const EQV_AVG_N  = 50;
 const EQV_W_MIN  = 0.12;
 const EQV_W_AVG  = 0.55;
@@ -450,9 +450,15 @@ const RIB2_GLOW_ALPHA  = 0.26;
 const RIB2_GLOW_RGB    = '170,180,200';
 const RIB2_CLOUD_ALPHA = 0.42;
 const RIB2_CLOSE       = 'rgba(240,240,240,0.85)';
+const RIB2_PLAIN_LINE  = true;    // the plain view: a line through the closes in place of the cloud
+const RIB2_LINE        = 'rgba(240,240,240,0.4)';
+const RIB2_LINE_W      = 1.25;
+const RIB2_CB_CIRCLES      = true;   // the plain view: a circle at each close, its radius the close's distance to the cost basis
+const RIB2_CB_CIRCLE_ALPHA = 0.35;   // (white)
+const RIB2_CB_CIRCLE_W     = 1;
 const RIB2_DOT         = 0.08;
 const RIB2_DOT_PX      = [1.5, 3];
-// The ribbon's color view (a click: _ribbonColor): the glow rings and dots in teal / red by close vs cost basis (the
+// The ribbon's color view (a click: _ribbonView 'color'): the glow rings and dots in teal / red by close vs cost basis (the
 // cloud's rule); each dot's radius RIB3_DOT_MIN … RIB3_DOT_MAX of the slot as
 // the volume ratio r runs RIB3_VOL_LO … RIB3_VOL_HI (eased RIB3_VOL_EASE),
 // held to RIB3_DOT_PX.
@@ -470,6 +476,27 @@ const RIB3_DOT_PX   = [1.2, 8];
 // teal and red blends across one bar gap instead of cutting.
 const RIB3_W_MIN    = 0.4;    // the glow / cloud strength's floor
 const RIB3_W_EASE   = 0.9;    // …and its own gentler curve (the dots keep RIB3_VOL_EASE)
+// The ribbon's lines view (the default click view): the range's edges (high
+// and low curves) as thin grey lines, the cost-basis curve and a ring at
+// each close — no cloud (the stems view fills it), teal / red by control
+// and strength by volume as in the color view; each close a ring sized by
+// volume (RIB3 sizing).
+const RIB4_EDGE_ALPHA  = 0.45;   // the high / low curves, grey (RIB2_GLOW_RGB)
+const RIB4_CLOUD_ALPHA = 0.4;    // the close–cost-basis cloud's fill
+const RIB4_EDGE_W      = 1;
+const RIB4_COST_ALPHA  = 0.45;   // the cost-basis curve (stems view, the cloud's edge)
+const RIB4_CB_ALPHA    = 0.85;   // …and in the lines view, where it stands alone
+const RIB4_CB_W        = 1.5;
+const RIB4_RING_W      = 1.25;   // the close rings' outline (px)
+const RIB4_STEM_ALPHA  = 0.75;   // the stems view: each bar's wick, teal / red like its ring (× its volume strength), from the ring to the high and the low
+const RIB4_STEM_W      = 2.5;    // (was 1: thicker so the stems read clearly)
+const RIB5_WICK_W      = 1;      // the pins view's wick
+// The pins view: no ribbon; each bar a thin wick (RIB4_STEM_W) high → low, a
+// thick stroke between its close and its cost basis (RIB5_BODY of the slot,
+// held to RIB5_BODY_PX), and a filled dot at the close sized by volume — all
+// teal / red by close vs cost basis, strength by volume.
+const RIB5_BODY        = 0.28;
+const RIB5_BODY_PX     = [1.25, 4];   // (the body is the slot share less 2 px, then held here)
 
 /** Draws the candles in the current candle style (indicator menu) when it isn't
  * 'standard', from cm._styleCandles (each bar's resolved colors). */
@@ -515,8 +542,9 @@ class CandleStylePrimitive {
       return;
     }
     if (cm._candleStyle === 'ribbon2') {
-      const color = !!cm._ribbonColor;   // its click view
-      this._drawRibbon2(target, bars, from, to, ts, series, color ? { color, volR: i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; } } : {});
+      const view = cm._ribbonView ?? 'lines';   // its click view
+      const volR = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
+      this._drawRibbon2(target, bars, from, to, ts, series, view === 'plain' ? { volR } : { color: true, lines: view === 'lines' || view === 'stems' || view === 'pins', stems: view === 'stems', pins: view === 'pins', volR });
       return;
     }
     if (cm._candleStyle === 'tri') { this._drawTriangles(target, bars, from, to, ts, series, spacing); return; }
@@ -744,6 +772,7 @@ CandleStylePrimitive.prototype._drawRibbon2 = function (target, bars, from, to, 
       const xs = pts.map(p => p.x);
       const S = key => _monoSample(xs, pts.map(p => p[key]), RIB2_SAMPLES);
       const sT = S('t'), sC = S('c');
+      if (opts.lines) { this._ribbonLines(ctx, pts, xs, S, sT, sC, opts); continue; }
       // 1. the glow: rings from the cost basis out to the high / low, each
       //    brighter than the one inside it
       const at = f => [_monoSample(xs, pts.map(p => p.t + (p.h - p.t) * f), RIB2_SAMPLES),
@@ -777,6 +806,11 @@ CandleStylePrimitive.prototype._drawRibbon2 = function (target, bars, from, to, 
       //    (y grows downward: close above the cost basis ⇔ c < t)
       const upC = `rgba(38,166,154,${RIB2_CLOUD_ALPHA})`, dnC = `rgba(239,83,80,${RIB2_CLOUD_ALPHA})`;
       if (grad) { ctx.fillStyle = grad(RIB2_CLOUD_ALPHA * 1.6); band(sC, sT); }   // one blended cloud
+      else if (RIB2_PLAIN_LINE) {   // the plain view: no cloud — just a line through the closes
+        ctx.beginPath();
+        sC.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.strokeStyle = RIB2_LINE; ctx.lineWidth = RIB2_LINE_W; ctx.stroke();
+      }
       else for (let k = 0; k < sC.length - 1; k++) {
         const [x0, c0] = sC[k], [x1, c1] = sC[k + 1], t0 = sT[k][1], t1 = sT[k + 1][1];
         const d0 = t0 - c0, d1 = t1 - c1;   // > 0: close above
@@ -791,6 +825,18 @@ CandleStylePrimitive.prototype._drawRibbon2 = function (target, bars, from, to, 
           quad(xm, ym, ym, x1, c1, t1, d1 > 0 ? upC : dnC);
         }
       }
+      // 2b. (the plain view) a white circle at each close reaching its cost
+      //     basis (radius |close − cost basis|) — the day's control as a size;
+      //     the dot inside it carries the side (teal / red)
+      if (!grad && RIB2_PLAIN_LINE && RIB2_CB_CIRCLES) {
+        ctx.lineWidth = RIB2_CB_CIRCLE_W;
+        for (const p of pts) {
+          const r = Math.abs(p.t - p.c);
+          if (r < 0.75) continue;
+          ctx.strokeStyle = `rgba(240,240,240,${RIB2_CB_CIRCLE_ALPHA})`;   // white (the dot carries the side)
+          ctx.beginPath(); ctx.arc(p.x, p.c, r, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
       // 3. the closes: a dot each, at the bar's centre
       const spacing = pts.length > 1 ? (pts[pts.length - 1].x - pts[0].x) / (pts.length - 1) : 6;
       const r = Math.max(RIB2_DOT_PX[0], Math.min(RIB2_DOT_PX[1], spacing * RIB2_DOT));
@@ -800,11 +846,96 @@ CandleStylePrimitive.prototype._drawRibbon2 = function (target, bars, from, to, 
           ctx.fillStyle = `rgb(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB})`;
  const g = volG(p);
           rr = Math.max(RIB3_DOT_PX[0], Math.min(RIB3_DOT_PX[1], spacing * (RIB3_DOT_MIN + (RIB3_DOT_MAX - RIB3_DOT_MIN) * g)));
-        } else ctx.fillStyle = RIB2_CLOSE;
+        } else {
+          ctx.fillStyle = RIB2_CLOSE;
+          if (opts.volR) {   // the plain view: the dot teal / red by close vs cost basis, sized by volume, as the color view's
+            ctx.fillStyle = `rgb(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB})`;
+            const g = volG(p);
+            rr = Math.max(RIB3_DOT_PX[0], Math.min(RIB3_DOT_PX[1], spacing * (RIB3_DOT_MIN + (RIB3_DOT_MAX - RIB3_DOT_MIN) * g)));
+          }
+        }
         ctx.beginPath(); ctx.arc(p.x, p.c, rr, 0, Math.PI * 2); ctx.fill();
       }
     }
   });
+};
+
+/** The ribbon's lines view (RIB4_*): the high and low curves in grey; the
+ * close–cost-basis cloud filled and edged, teal / red per bar by close vs
+ * cost basis and its strength by volume (a gradient along the run, as the
+ * color view's); a ring at each close, sized by volume. */
+CandleStylePrimitive.prototype._ribbonLines = function (ctx, pts, xs, S, sT, sC, opts) {
+  const volLin = p => Math.max(0, Math.min(1, ((opts.volR?.(p.i) ?? 1) - RIB3_VOL_LO) / (RIB3_VOL_HI - RIB3_VOL_LO)));
+  if (opts.pins) {   // the pins view: no ribbon — per bar a thin wick, a thick stroke close ↔ cost basis, a filled dot at the close
+    const spacing = (pts[pts.length - 1].x - pts[0].x) / (pts.length - 1);
+    const bw = Math.max(RIB5_BODY_PX[0], Math.min(RIB5_BODY_PX[1], spacing * RIB5_BODY - 2));
+    for (const p of pts) {
+      const g = Math.pow(volLin(p), RIB3_VOL_EASE), w = RIB3_W_MIN + (1 - RIB3_W_MIN) * Math.pow(volLin(p), RIB3_W_EASE);
+      const rr = Math.max(bw / 2 + 0.75, Math.min(RIB3_DOT_PX[1], spacing * (RIB3_DOT_MIN + (RIB3_DOT_MAX - RIB3_DOT_MIN) * g)));
+      const col = `rgba(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB},${Math.min(1, 0.35 + 0.65 * w).toFixed(3)})`;
+      // one shape per bar — the wick, the body and the dot as one path filled
+      // once (nonzero: overlaps join, never painted twice), so the lines run
+      // right into the dot with no gap and no brighter join
+      const sw = RIB5_WICK_W, top = Math.min(p.c, p.t), bot = Math.max(p.c, p.t);
+      ctx.beginPath();
+      ctx.rect(p.x - sw / 2, p.h, sw, p.l - p.h);              // the wick, high → low
+      if (bot - top > 0.5) {
+        ctx.rect(p.x - bw / 2, top, bw, bot - top);   // the body, close ↔ cost basis…
+        ctx.moveTo(p.x + bw / 2, p.t); ctx.arc(p.x, p.t, bw / 2, 0, Math.PI * 2);   // …its cost-basis end rounded
+      }
+      ctx.moveTo(p.x + rr, p.c); ctx.arc(p.x, p.c, rr, 0, Math.PI * 2);  // the dot
+      ctx.fillStyle = col; ctx.fill('nonzero');
+    }
+    return;
+  }
+  const x0 = pts[0].x, span = (pts[pts.length - 1].x - x0) || 1;
+  const grad = alpha => {
+    const gr = ctx.createLinearGradient(x0, 0, x0 + span, 0);
+    for (const p of pts) {
+      const w = RIB3_W_MIN + (1 - RIB3_W_MIN) * Math.pow(volLin(p), RIB3_W_EASE);
+      gr.addColorStop(Math.max(0, Math.min(1, (p.x - x0) / span)), `rgba(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB},${(alpha * w).toFixed(3)})`);
+    }
+    return gr;
+  };
+  const line = (smp, alpha, w) => {
+    ctx.beginPath();
+    smp.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.strokeStyle = grad(alpha); ctx.lineWidth = w; ctx.stroke();
+  };
+  // the range's edges: plain grey (the wicks carry no side) — or, in the
+  // stems view, none: each bar's own wick drawn from its ring instead (below)
+  if (!opts.stems) for (const smp of [S('h'), S('l')]) {
+    ctx.beginPath();
+    smp.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.strokeStyle = `rgba(${RIB2_GLOW_RGB},${RIB4_EDGE_ALPHA})`; ctx.lineWidth = RIB4_EDGE_W; ctx.stroke();
+  }
+  // the control cloud, filled (close ↔ cost basis) — the stems view only;
+  // the lines view keeps just the cost-basis line, apart from the rings
+  if (opts.stems) {
+    ctx.beginPath();
+    sC.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    for (let k = sT.length - 1; k >= 0; k--) ctx.lineTo(sT[k][0], sT[k][1]);
+    ctx.closePath(); ctx.fillStyle = grad(RIB4_CLOUD_ALPHA); ctx.fill();
+  }
+  if (opts.stems) line(sT, RIB4_COST_ALPHA, RIB4_EDGE_W);
+  else line(sT, RIB4_CB_ALPHA, RIB4_CB_W);   // the lines view: on its own, so brighter and a little thicker
+  // the closes: a ring each, sized (and strengthened) by volume
+  const spacing = (pts[pts.length - 1].x - pts[0].x) / (pts.length - 1);
+  ctx.lineWidth = RIB4_RING_W;
+  for (const p of pts) {
+    const g = Math.pow(volLin(p), RIB3_VOL_EASE), w = RIB3_W_MIN + (1 - RIB3_W_MIN) * Math.pow(volLin(p), RIB3_W_EASE);
+    const rr = Math.max(RIB3_DOT_PX[0], Math.min(RIB3_DOT_PX[1], spacing * (RIB3_DOT_MIN + (RIB3_DOT_MAX - RIB3_DOT_MIN) * g)));
+    if (opts.stems) {   // the stems view: the wick, teal / red like its ring, straight up to the high and down to the low
+      ctx.strokeStyle = `rgba(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB},${(RIB4_STEM_ALPHA * w).toFixed(3)})`; ctx.lineWidth = RIB4_STEM_W;
+      ctx.beginPath();
+      if (p.c - rr - p.h > 0.5) { ctx.moveTo(p.x, p.h); ctx.lineTo(p.x, p.c - rr); }
+      if (p.l - (p.c + rr) > 0.5) { ctx.moveTo(p.x, p.c + rr); ctx.lineTo(p.x, p.l); }
+      ctx.stroke();
+      ctx.lineWidth = RIB4_RING_W;
+    }
+    ctx.strokeStyle = `rgba(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB},${Math.min(1, 0.35 + 0.65 * w).toFixed(3)})`;
+    ctx.beginPath(); ctx.arc(p.x, p.c, rr, 0, Math.PI * 2); ctx.stroke();
+  }
 };
 
 /** 'tri' style (TRI_*): the body a line open → close; the wick on the
@@ -1183,7 +1314,7 @@ export class ChartManager {
     this._faint = false;   // faded plain candles (toggleFaintAt) — off again on each page load
     try { localStorage.removeItem('chartFaintCandles'); } catch {}   // (it used to be remembered)
     const savedStyle = { wave: 'wavecb', ribbon: 'ribbon2', ribbon3: 'ribbon2' }[localStorage.getItem(CANDLE_STYLE_KEY)] ?? localStorage.getItem(CANDLE_STYLE_KEY);
-    this._ribbonColor = localStorage.getItem(RIBBON_COLOR_KEY) === '1' || localStorage.getItem(CANDLE_STYLE_KEY) === 'ribbon3';   // the ribbon's click view, remembered   // (the plain wave became 'wavecb')
+    this._ribbonView = ['lines', 'stems', 'pins', 'plain', 'color'].includes(localStorage.getItem(RIBBON_VIEW_KEY)) ? localStorage.getItem(RIBBON_VIEW_KEY) : 'lines';   // the ribbon's click view, remembered   // (the plain wave became 'wavecb')
     this._candleStyle = CANDLE_STYLE_IDS.includes(savedStyle) ? savedStyle : 'standard';   // indicator menu: Candles ⚙
     this._styleCandles = null;
     this._candleEndIdx = null;        // ranged coloring's end bar (',' then Shift+K), null = to the current bar
@@ -2459,7 +2590,7 @@ export class ChartManager {
    * coloring's span ('vpsplit'): switch it to relative volume ('relvol',
    * out of the Shift+K cycle) and back. True if one was hit. */
   /** Click at chart-local (x, y) on the 'ribbon2' candle style, within a bar's
-   * high–low: switch it between plain and color (_ribbonColor), remembered,
+   * high–low: step its view (_ribbonView) lines → stems → pins → plain → color, remembered,
    * with a note on the chart. True if one was hit. */
   clickRibbonAt(x, y) {
     if (this._candleStyle !== 'ribbon2' || !this._engine || this._curN < 0) return false;
@@ -2467,10 +2598,15 @@ export class ChartManager {
     if (i == null || i > this._curN) return false;
     const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
     if (yH == null || yL == null || y < yH - 6 || y > yL + 6) return false;
-    this._ribbonColor = !this._ribbonColor;
-    try { localStorage.setItem(RIBBON_COLOR_KEY, this._ribbonColor ? '1' : '0'); } catch {}
+    const order = ['lines', 'stems', 'pins', 'plain', 'color'];
+    this._ribbonView = order[(order.indexOf(this._ribbonView ?? 'lines') + 1) % order.length];
+    try { localStorage.setItem(RIBBON_VIEW_KEY, this._ribbonView); } catch {}
     this.reveal(this._curN);
-    this._toast?.(this._ribbonColor ? 'Ribbon: color — teal / red by control, strength and dot size by volume' : 'Ribbon: plain');
+    this._toast?.({ lines: 'Ribbon: lines — grey high / low, the cost-basis line and a ring at each close, teal / red',
+                    stems: 'Ribbon: stems — each close a ring with its wick up and down, teal / red, over the control cloud',
+                    pins: 'Ribbon: pins — no ribbon; each day a thin wick, a thick stroke close ↔ cost basis and a dot at the close, teal / red',
+                    plain: 'Ribbon: plain — the grey glow, a white line through the closes, a white circle from each close to its cost basis, the dot teal / red',
+                    color: 'Ribbon: color — teal / red by control, strength and dot size by volume' }[this._ribbonView]);
     return true;
   }
 
