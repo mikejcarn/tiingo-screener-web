@@ -1,7 +1,7 @@
 /**
  * flags.js — ticker flagging (chart page)
  *
- * A lightweight bookmark: Shift+L (or the star button) flags/unflags
+ * A lightweight bookmark: ! (Shift+1, or the star button) flags/unflags
  * whichever ticker is currently loaded. Flagged tickers persist server-side
  * and show up in an on-demand panel for quick review / jump-to / unflag.
  */
@@ -24,7 +24,7 @@ function _renderButton() {
   if (!btnFlag || !_current) return;
   const on = _flagged.has(_current);
   const glyph = on ? '&#9733;' : '&#9734;'; // ★ / ☆
-  const title = `${on ? 'Unflag' : 'Flag'} ${_current} (Shift+L)`;
+  const title = `${on ? 'Unflag' : 'Flag'} ${_current} (!)`;
   btnFlag.classList.toggle('active', on);
   btnFlag.innerHTML = glyph;
   btnFlag.title = title;
@@ -125,7 +125,7 @@ export async function initFlags(jumpToTicker) {
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && panelEl.classList.contains('open')) { _closePanel(); return; }
-    if (e.key === 'L' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === '!' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'SELECT') return;
       e.preventDefault();
       _toggleCurrent();

@@ -5,7 +5,7 @@
  * ChartManager one bar at a time. Also handles the controls bar UI.
  */
 
-import { ChartManager } from './chart.js';
+import { ChartManager, CANDLE_STYLES } from './chart.js';
 import { claimCancelKeys } from './help.js';
 
 const API = window.location.origin;
@@ -101,6 +101,16 @@ export function getIndicatorState() {
   const volume  = { name: VOLUME_KEY,  visible: !volumeHidden };
   const indicators = Object.keys(indicatorColumns).map(name => ({ name, visible: !hiddenIndicators.has(name) }));
   return [candles, volume, ...indicators];
+}
+
+/** The indicator menu's Candles ⚙: { styles: CANDLE_STYLES, current }. */
+export function getCandleStyleState() {
+  const current = chart?.candleStyle ?? (CANDLE_STYLES.some(s => s.id === localStorage.getItem('chartCandleStyle')) ? localStorage.getItem('chartCandleStyle') : 'standard');
+  return { styles: CANDLE_STYLES, current };
+}
+export function setCandleStyle(id) {
+  if (chart) chart.setCandleStyle(id);
+  else try { localStorage.setItem('chartCandleStyle', id); } catch {}
 }
 
 export function toggleIndicatorVisible(name, visible) {
@@ -735,6 +745,12 @@ function _wireKeys() {
     // Alt+Shift+K in the 'lambda' coloring — flip its long / short reading.
     if ((e.key === 'K' || e.key === 'k') && e.altKey && e.shiftKey && !ctrl && chart.flipLambdaSide()) {
       e.preventDefault();
+    }
+    // Shift+L — the next candle style (also in the indicator menu: Candles ⚙).
+    if (e.key === 'L' && !ctrl && !e.altKey) {
+      e.preventDefault();
+      chart.cycleCandleStyle();
+      return;
     }
     if ((e.key === 'K' || e.key === 'J') && !ctrl && !e.altKey) {
       e.preventDefault();

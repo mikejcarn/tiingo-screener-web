@@ -52,7 +52,6 @@ const C_UP   = 'rgba(38,166,154,1)';
 const C_DOWN = 'rgba(239,83,80,1)';
 // Faded candles (click a candle, toggleFaintAt): the standard teal / red see-through, so indicator drawings
 // read through the price action (body, then border and wick).
-const FAINT_KEY = 'chartFaintCandles';
 const C_FAINT = { up: { fill: 'rgba(38,166,154,0.22)', edge: 'rgba(38,166,154,0.7)' },
                   down: { fill: 'rgba(239,83,80,0.22)', edge: 'rgba(239,83,80,0.7)' } };
 // Live candle coloring (Shift+K cycles CANDLE_MODES). 'standard' leaves every
@@ -379,6 +378,354 @@ function _candleBodyWidth(barSpacing, pr) {
   return Math.max(Math.floor(pr), Math.min(Math.floor(barSpacing * coeff * pr), Math.floor(barSpacing * pr))) / pr;
 }
 
+// Candle styles (chosen in the indicator menu: Candles ⚙ — ind_toggles.js —
+// remembered): how each bar is
+// DRAWN, separate from the Shift+K coloring, which still applies on top.
+// 'standard' is the plain candlestick series. 'equivol' (candlevolume): each
+// candle's width within its slot grows with its volume against the trailing
+// EQV_AVG_N-bar average — EQV_W_MIN of the slot at no volume, EQV_W_AVG at the
+// average, EQV_W_MAX (nearly touching its neighbours) from EQV_W_FULL× on —
+// so heavy days are physically wide and quiet days thin. One bar stays one
+// slot, so aVWAPs, profiles and replay line up as before. Drawn by
+// CandleStylePrimitive from the bars' own colors; the series underneath is
+// kept (scaling, crosshair, hit tests) but drawn transparent.
+export const CANDLE_STYLES = [
+  { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
+  { id: 'equivol',  label: 'Equivolume', desc: "Candlevolume: each candle's width shows its volume against the 50-bar average before it — thin when quiet, about half a slot at the average, nearly touching its neighbours at 2× and above" },
+  { id: 'tri',      label: 'Triangles', desc: "The body as a line from open to close; each wick as a triangle pointing in at the body — its base at the high or the low, its tip on the body's end — so long wicks read as tall wedges, widest where price was pushed back" },
+  { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the wick a line, the body two triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level); teal on an up day, red on a down day" },
+  { id: 'terr',     label: 'New territory', desc: "Each candle bright where it reached prices outside the previous bar's range, dim where it only revisited them — exploring (imbalance) vs rotating (balance)" },
+  { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
+];
+const CANDLE_STYLE_IDS = CANDLE_STYLES.map(s => s.id);
+const CANDLE_STYLE_KEY = 'chartCandleStyle';
+const EQV_AVG_N  = 50;
+const EQV_W_MIN  = 0.12;
+const EQV_W_AVG  = 0.55;
+const EQV_W_MAX  = 0.96;
+const EQV_W_FULL = 2;
+const C_CLEAR = 'rgba(0,0,0,0)';
+// 'tri': each wick a triangle TRI_BASE of the slot wide at its base (the
+// high / low), tip on the body's end; the body a line TRI_BODY of the slot
+// wide (held to TRI_BODY_PX), open to close.
+const TRI_BASE    = 0.7;
+const TRI_BODY    = 0.12;
+const TRI_BODY_PX = [1.5, 4];
+// 'terr': the part of each
+// candle inside the previous bar's range with its fill at TERR_DIM opacity,
+// its border at TERR_EDGE and its wick faint (TERR_WICK_DIM); beyond that
+// range, solid, the wick bold (TERR_WICK_NEW px).
+const TERR_DIM  = 0.22;   // the revisited part's body fill
+const TERR_EDGE = 0.8;    // …its border, so the candle stays clear
+const TERR_WICK_DIM = 0.65;  // …and its wick, faint: ground already covered
+const TERR_WICK_NEW = 3;     // the wick beyond the previous bar's range: bold (px) — price discovery
+// 'ctri': the two body triangles' shared base, CTRI_BASE of the slot wide, on
+// the bar's (H + L + C) / 3.
+const CTRI_BASE    = 0.75;
+// 'wave': one cubic per bar (_waveTurns), WAVE_SAMPLES points along it,
+// drawn as a thin line (WAVE_THIN of the slot, held to WAVE_THIN_PX) so the
+// curve's movement reads clearly.
+const WAVE_THIN    = 0.08;
+// 'wavecb': the wave plus a dot where it crosses the bar's (H + L + C) / 3,
+// in the bar's color — WAVECB_R of the slot in radius, held to WAVECB_R_PX.
+const WAVECB_R    = 0.09;
+const WAVECB_R_PX = [2, 4];
+const WAVE_THIN_PX = [1.2, 2.5];
+const WAVE_SAMPLES = 24;
+
+/** Draws the candles in the current candle style (indicator menu) when it isn't
+ * 'standard', from cm._styleCandles (each bar's resolved colors). */
+class CandleStylePrimitive {
+  constructor(cm) {
+    this._cm = cm;
+    const renderer = { draw: target => this._draw(target) };
+    this._views = [{ renderer: () => renderer, zOrder: () => 'normal' }];
+  }
+  attached({ chart, series, requestUpdate }) { this._chart = chart; this._series = series; this._request = requestUpdate; }
+  detached() { this._chart = this._series = this._request = null; }
+  paneViews() { return this._views; }
+  update() { this._request?.(); }
+
+  _draw(target) {
+    const cm = this._cm, bars = cm._styleCandles;
+    if (!bars?.length || !this._chart || !this._series || !cm._bars?.length) return;   // (bars set only when this draws — see reveal)
+    if (this._series.options().visible === false) return;   // candles toggled off (indicator menu) — every style hides
+    const ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    const from = Math.max(0, Math.floor(range.from) - 1), to = Math.min(bars.length - 1, Math.ceil(range.to) + 1);
+    const vol = k => +(cm._bars[k]?.Volume ?? cm._bars[k]?.volume ?? 0) || 0;
+    const series = this._series, spacing = ts.options().barSpacing;
+    // Trailing average over the bars before i (the first bars: those there are).
+    const avgBefore = i => {
+      let s = 0, n = 0;
+      for (let k = Math.max(0, i - EQV_AVG_N); k < i; k++) { s += vol(k); n++; }
+      return n ? s / n : vol(i);
+    };
+    if (cm._candleStyle === 'standard') {   // only while candles are faded (click): plain, wick split around the body
+      target.useMediaCoordinateSpace(({ context: ctx }) => {
+        const w = _candleBodyWidth(spacing, window.devicePixelRatio || 1);
+        for (let i = from; i <= to; i++) {
+          const b = bars[i];
+          if (b?.open == null) continue;
+          const x = ts.logicalToCoordinate(i);
+          const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+          const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+          if (x == null || yH == null || yL == null || yO == null || yC == null) continue;
+          _plainCandle(ctx, b, x, yH, yL, yO, yC, w);
+        }
+      });
+      return;
+    }
+    if (cm._candleStyle === 'tri') { this._drawTriangles(target, bars, from, to, ts, series, spacing); return; }
+    if (cm._candleStyle === 'terr' || cm._candleStyle === 'ctri') { this._drawPlainPlus(target, bars, from, to, ts, series, spacing, cm._candleStyle); return; }
+    if (cm._candleStyle === 'wave' || cm._candleStyle === 'wavecb') {
+      this._drawWave(target, bars, from, to, ts, series, spacing);
+      if (cm._candleStyle === 'wavecb') target.useMediaCoordinateSpace(({ context: ctx }) => {   // the cost-basis dots, on the curves
+        const r = Math.max(WAVECB_R_PX[0], Math.min(WAVECB_R_PX[1], spacing * WAVECB_R));
+        for (let i = from; i <= to; i++) {
+          const b = bars[i];
+          if (b?.open == null) continue;
+          const x = ts.logicalToCoordinate(i);
+          const up = b.close >= b.open;
+          const [p1, p2] = up ? [b.low, b.high] : [b.high, b.low];
+          const y1 = series.priceToCoordinate(p1), y2 = series.priceToCoordinate(p2);
+          const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+          const yT = series.priceToCoordinate((b.high + b.low + b.close) / 3);
+          if (x == null || y1 == null || y2 == null || yO == null || yC == null || yT == null) continue;
+          const { fill, edge } = _shapeColors(b);
+          const color = edge ?? fill;
+          if (!color) continue;
+          // Where the wave crosses the level on its middle run (low ↔ high —
+          // it always does, once): S(u) = f there, u ∈ [0, 1].
+          let t = 0.5;
+          if (Math.abs(y2 - y1) >= 0.5) {
+            const { t1, D } = _waveTurns((yO - y1) / (y2 - y1), (yC - y1) / (y2 - y1));
+            const f = Math.max(0, Math.min(1, (yT - y1) / (y2 - y1)));
+            let lo = 0, hi = 1;
+            for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (m * m * (3 - 2 * m) < f) lo = m; else hi = m; }
+            t = t1 + ((lo + hi) / 2) * D;
+          }
+          ctx.fillStyle = color;
+          ctx.beginPath(); ctx.arc(x - spacing / 2 + t * spacing, yT, r, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+      return;
+    }
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      for (let i = from; i <= to; i++) {
+        const b = bars[i];
+        if (b?.open == null) continue;
+        const x = ts.logicalToCoordinate(i);
+        const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+        const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+        if (x == null || yH == null || yL == null || yO == null || yC == null) continue;
+        const avg = avgBefore(i), r = avg > 0 ? vol(i) / avg : 1;
+        const f = r <= 1 ? EQV_W_MIN + (EQV_W_AVG - EQV_W_MIN) * r
+          : Math.min(EQV_W_MAX, EQV_W_AVG + (EQV_W_MAX - EQV_W_AVG) * (r - 1) / (EQV_W_FULL - 1));
+        const w = Math.max(1, spacing * f);
+        const up = b.close >= b.open;
+        const fill = b.color ?? (up ? C_UP : C_DOWN), edge = b.borderColor ?? (up ? C_UP : C_DOWN), wick = b.wickColor ?? (up ? C_UP : C_DOWN);
+        const top = Math.min(yO, yC), h = Math.max(1, Math.abs(yC - yO));
+        if (wick !== C_CLEAR) { ctx.fillStyle = wick; _splitWick(ctx, x, yH, yL, top, top + h, w >= 4 ? 1 : 0.75); }
+        if (fill !== C_CLEAR) { ctx.fillStyle = fill; ctx.fillRect(x - w / 2, top, w, h); }
+        if (edge !== C_CLEAR && edge !== fill && w >= 3) {
+          ctx.strokeStyle = edge; ctx.lineWidth = 1;
+          ctx.strokeRect(x - w / 2 + 0.5, top + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+        }
+      }
+    });
+  }
+}
+
+/** A candle's wick as two pieces — high to the body's top, the body's bottom
+ * to low — never through the body, so a see-through body stays clean. */
+function _splitWick(ctx, x, yH, yL, top, bottom, ww) {
+  const hi = Math.min(yH, yL), lo = Math.max(yH, yL), x0 = Math.round(x) - ww / 2;
+  if (top > hi) ctx.fillRect(x0, hi, ww, top - hi);
+  if (lo > bottom) ctx.fillRect(x0, bottom, ww, lo - bottom);
+}
+
+/** A bar's drawing colors as { fill, edge, wick } (null where clear): its own
+ * (a coloring's or the faded tint), else plain teal / red. */
+function _shapeColors(b) {
+  const up = b.close >= b.open, dflt = up ? C_UP : C_DOWN;
+  const plain = b.color == null && b.borderColor == null && b.wickColor == null;
+  const c = v => (v == null ? (plain ? dflt : null) : v === C_CLEAR ? null : v);
+  return { fill: c(b.color), edge: c(b.borderColor), wick: c(b.wickColor) ?? c(b.borderColor) };
+}
+
+/** Fill the current path in fill, then outline it in edge (1 px) if it differs. */
+function _fillStroke(ctx, fill, edge) {
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (edge && edge !== fill) { ctx.strokeStyle = edge; ctx.lineWidth = 1; ctx.lineJoin = 'miter'; ctx.stroke(); }
+}
+
+/** One plain candle (wick, body, border) at x in the bar's colors — the
+ * series' own look, for the styles that build on it. */
+function _plainCandle(ctx, b, x, yH, yL, yO, yC, w, wickW = 1) {
+  const up = b.close >= b.open;
+  const fill = b.color ?? (up ? C_UP : C_DOWN), edge = b.borderColor ?? (up ? C_UP : C_DOWN), wick = b.wickColor ?? (up ? C_UP : C_DOWN);
+  const top = Math.min(yO, yC), h = Math.max(1, Math.abs(yC - yO));
+  if (wick !== C_CLEAR) { ctx.fillStyle = wick; _splitWick(ctx, x, yH, yL, top, top + h, wickW); }
+  if (fill !== C_CLEAR) { ctx.fillStyle = fill; ctx.fillRect(x - w / 2, top, w, h); }
+  if (edge !== C_CLEAR && edge !== fill && w >= 3) {
+    ctx.strokeStyle = edge; ctx.lineWidth = 1;
+    ctx.strokeRect(x - w / 2 + 0.5, top + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+  }
+}
+
+/** 'ctri' (see its branch) and 'terr' — plain candles plus:
+ *   terr  the part within the previous bar's high–low dimmed (TERR_DIM),
+ *         what lies beyond it — new prices — solid. */
+CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to, ts, series, spacing, kind) {
+  target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+    const w = _candleBodyWidth(spacing, window.devicePixelRatio || 1);
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (b?.open == null) continue;
+      const x = ts.logicalToCoordinate(i);
+      const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+      const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+      if (x == null || yH == null || yL == null || yO == null || yC == null) continue;
+      if (kind === 'ctri') {   // wick line; body = triangles from the cost-basis base to the open and to the close
+        const yT = series.priceToCoordinate((b.high + b.low + b.close) / 3);
+        if (yT == null) continue;
+        const { fill, edge, wick } = _shapeColors(b);
+        if (!fill && !edge) continue;
+        const half = Math.max(1.5, spacing * CTRI_BASE / 2);
+        // The two triangles' union as one outline: a diamond when the open and
+        // close lie either side of the level, else the triangle to the farther
+        // of them (the nearer one sits inside it).
+        const above = Math.min(yO, yC, yT), below = Math.max(yO, yC, yT);
+        if (wick) { ctx.fillStyle = wick; _splitWick(ctx, x, yH, yL, above, below, 1); }   // the wick, around the shape
+        ctx.beginPath();
+        ctx.moveTo(x - half, yT);
+        if (above < yT - 0.5) ctx.lineTo(x, above);
+        ctx.lineTo(x + half, yT);
+        if (below > yT + 0.5) ctx.lineTo(x, below);
+        ctx.closePath();
+        _fillStroke(ctx, fill, edge);
+        continue;
+      }
+      // terr: dim inside the previous bar's range, solid outside it.
+      const p = bars[i - 1];
+      const pH = p?.high != null ? series.priceToCoordinate(p.high) : null, pL = p?.low != null ? series.priceToCoordinate(p.low) : null;
+      if (pH == null || pL == null) { _plainCandle(ctx, b, x, yH, yL, yO, yC, w); continue; }
+      const x0 = x - spacing / 2;
+      ctx.save();   // inside: [pH, pL] in pixels (pH above)
+      ctx.beginPath(); ctx.rect(x0, pH, spacing, pL - pH); ctx.clip();
+      const up = b.close >= b.open, edgeC = b.borderColor ?? (up ? C_UP : C_DOWN), wickC = b.wickColor ?? (up ? C_UP : C_DOWN);
+      ctx.globalAlpha = TERR_DIM;   // the faded fill
+      _plainCandle(ctx, { ...b, borderColor: C_CLEAR, wickColor: C_CLEAR }, x, yH, yL, yO, yC, w);
+      ctx.globalAlpha = TERR_EDGE;  // its border, clear on top
+      _plainCandle(ctx, { open: b.open, close: b.close, color: C_CLEAR, borderColor: edgeC, wickColor: C_CLEAR }, x, yH, yL, yO, yC, w);
+      ctx.globalAlpha = TERR_WICK_DIM;   // the wick here: faint — ground already covered
+      _plainCandle(ctx, { open: b.open, close: b.close, color: C_CLEAR, borderColor: C_CLEAR, wickColor: wickC }, x, yH, yL, yO, yC, w);
+      ctx.restore();
+      ctx.save();   // outside: above pH and below pL — new prices, the wick bold
+      ctx.beginPath(); ctx.rect(x0, 0, spacing, pH); ctx.rect(x0, pL, spacing, mediaSize.height - pL); ctx.clip();
+      _plainCandle(ctx, b, x, yH, yL, yO, yC, w, TERR_WICK_NEW);
+      ctx.restore();
+    }
+  });
+};
+
+/** 'tri' style (TRI_*): the body a line open → close, each wick a triangle
+ * pointing in at the body — its base at the high (upper wick) or the low
+ * (lower wick), its tip on the body's end — in the bar's colors (its edge,
+ * else wick / fill), so the Shift+K colorings carry over. */
+CandleStylePrimitive.prototype._drawTriangles = function (target, bars, from, to, ts, series, spacing) {
+  target.useMediaCoordinateSpace(({ context: ctx }) => {
+    const bw = Math.max(TRI_BODY_PX[0], Math.min(TRI_BODY_PX[1], spacing * TRI_BODY));
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (b?.open == null) continue;
+      const x = ts.logicalToCoordinate(i);
+      const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+      const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+      if (x == null || yH == null || yL == null || yO == null || yC == null) continue;
+      const { fill, edge } = _shapeColors(b);
+      if (!fill && !edge) continue;
+      const yTop = Math.min(yO, yC), yBot = Math.max(yO, yC) + (Math.abs(yC - yO) < 1 ? 1 : 0);
+      // One outline — upper wedge, body line, lower wedge — each wedge
+      // narrowing to the body line's width, so the line runs straight into it;
+      // filled in the body color, bordered in the edge color (so faded
+      // candles read as the plain ones do: see-through fill, clear outline).
+      const half = Math.max(bw / 2, spacing * TRI_BASE / 2), tip = bw / 2;
+      const upW = yTop - yH > 0.5, loW = yL - yBot > 0.5;
+      ctx.beginPath();
+      if (upW) { ctx.moveTo(x - half, yH); ctx.lineTo(x + half, yH); } else ctx.moveTo(x + tip, yTop);
+      ctx.lineTo(x + tip, yTop); ctx.lineTo(x + tip, yBot);
+      if (loW) { ctx.lineTo(x + half, yL); ctx.lineTo(x - half, yL); }
+      ctx.lineTo(x - tip, yBot); ctx.lineTo(x - tip, yTop);
+      ctx.closePath();
+      _fillStroke(ctx, fill, edge);
+    }
+  });
+};
+
+/** The wave's cubic for one bar, over t ∈ [0, 1] across its slot. A cubic
+ * whose turns are at t1 < t2 with values y1, y2 is exactly
+ *   y(t) = y1 + (y2 − y1) · S((t − t1) / D),  S(u) = 3u² − 2u³,  D = t2 − t1
+ * — flat at both turns, between them only. Beyond them S runs back toward
+ * the middle, so it meets the open at t = 0 for one u0 ∈ [−½, 0]
+ * (S(u0) = fo, the open's place from y1 to y2) and the close at t = 1 for one
+ * u1 ∈ [1, 1½] (S(u1) = fc); then D = 1 / (u1 − u0), t1 = −u0 · D.
+ * fo, fc ∈ [0, 1]. Returns { t1, D }. */
+function _waveTurns(fo, fc) {
+  const S = u => u * u * (3 - 2 * u);
+  const solve = (lo, hi, f, rising) => {   // S is monotone on [lo, hi]
+    for (let k = 0; k < 40; k++) {
+      const mid = (lo + hi) / 2;
+      if ((S(mid) < f) === rising) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  };
+  const u0 = solve(-0.5, 0, Math.min(1, Math.max(0, fo)), false);   // S falls from 1 to 0 on [−½, 0]
+  const u1 = solve(1, 1.5, Math.min(1, Math.max(0, fc)), false);    // …and from 1 to 0 on [1, 1½]
+  const D = 1 / (u1 - u0);
+  return { t1: -u0 * D, D };
+}
+
+/** 'wave': each bar one cubic (_waveTurns) — up day open → low → high →
+ * close, down day open → high → low → close — drawn as a thin line across its
+ * slot (WAVE_THIN), in the bar's colors (its edge, else wick / fill). */
+CandleStylePrimitive.prototype._drawWave = function (target, bars, from, to, ts, series, spacing) {
+  target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+    ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (b?.open == null) continue;
+      const x = ts.logicalToCoordinate(i);
+      const up = b.close >= b.open;
+      const [p1, p2] = up ? [b.low, b.high] : [b.high, b.low];
+      const y1 = series.priceToCoordinate(p1), y2 = series.priceToCoordinate(p2);
+      const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+      if (x == null || y1 == null || y2 == null || yO == null || yC == null) continue;
+      const pick = [b.borderColor, b.wickColor, b.color].find(c => c && c !== C_CLEAR);
+      const color = pick ?? (b.borderColor == null && b.wickColor == null && b.color == null ? (up ? C_UP : C_DOWN) : null);
+      if (!color) continue;
+      const xl = x - spacing / 2, xr = x + spacing / 2;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(xl, 0, spacing, mediaSize.height); ctx.clip();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(WAVE_THIN_PX[0], Math.min(WAVE_THIN_PX[1], spacing * WAVE_THIN));
+      ctx.beginPath();
+      if (Math.abs(y2 - y1) < 0.5) { ctx.moveTo(xl, yO); ctx.lineTo(xr, yC); }   // no range: a flat line
+      else {
+        const { t1, D } = _waveTurns((yO - y1) / (y2 - y1), (yC - y1) / (y2 - y1));
+        for (let k = 0; k <= WAVE_SAMPLES; k++) {
+          const t = k / WAVE_SAMPLES, u = (t - t1) / D;
+          const y = y1 + (y2 - y1) * u * u * (3 - 2 * u);
+          if (k === 0) ctx.moveTo(xl + t * spacing, y); else ctx.lineTo(xl + t * spacing, y);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  });
+};
+
 /** Draws the Shift+J slices under the candle series (zOrder 'bottom'), from
  * the ChartManager's current _candleSlice = { from, to, colorAt(i, price), wickAt?, edgeAt? }. */
 class CandleSlicePrimitive {
@@ -573,7 +920,11 @@ export class ChartManager {
     this._curN      = -1;
     this._tintEnabled = true;  // candle_colors' color/Fill_Color tint — toggled via setIndicatorVisible
     this._candleMode  = 'standard';   // live candle coloring, see CANDLE_MODES
-    this._faint = localStorage.getItem(FAINT_KEY) === '1';   // faded plain candles (toggleFaintAt), remembered
+    this._faint = false;   // faded plain candles (toggleFaintAt) — off again on each page load
+    try { localStorage.removeItem('chartFaintCandles'); } catch {}   // (it used to be remembered)
+    const savedStyle = { wave: 'wavecb' }[localStorage.getItem(CANDLE_STYLE_KEY)] ?? localStorage.getItem(CANDLE_STYLE_KEY);   // (the plain wave became 'wavecb')
+    this._candleStyle = CANDLE_STYLE_IDS.includes(savedStyle) ? savedStyle : 'standard';   // indicator menu: Candles ⚙
+    this._styleCandles = null;
     this._candleEndIdx = null;        // ranged coloring's end bar (',' then Shift+K), null = to the current bar
     this._candleSliced = false;       // Shift+J: per-price slices instead of whole candles
     this._candleSlice  = null;        // { from, to, colorAt } for CandleSlicePrimitive
@@ -652,6 +1003,8 @@ export class ChartManager {
     });
     this._candleSlicePrim = new CandleSlicePrimitive(this);
     this._candles.attachPrimitive(this._candleSlicePrim);
+    this._candleStylePrim = new CandleStylePrimitive(this);   // candle styles (indicator menu)
+    this._candles.attachPrimitive(this._candleStylePrim);
     this._pocFanPrim = new PocFanPrimitive(this);   // Shift+N POC fan, draws _pocFan
     this._candles.attachPrimitive(this._pocFanPrim);
 
@@ -930,7 +1283,27 @@ export class ChartManager {
       return entry;
     });
     this._timeKeeper.setData(candles.map(c => ({ time: c.time })));   // whitespace — see constructor
-    this._candles.setData(candles);
+    // A candle style other than 'standard' (indicator menu): CandleStylePrimitive
+    // draws the bars from their colors; the series stays, drawn clear.
+    // Faded candles (a click) go the same way, so their wicks can stop at the
+    // see-through body instead of running through it.
+    if (this._candleStyle !== 'standard' || this._faint) {
+      this._styleCandles = candles;
+      this._candles.setData(candles.map(c => (c.open == null ? c : { ...c, color: C_CLEAR, borderColor: C_CLEAR, wickColor: C_CLEAR })));
+      // The price line and its axis tag take the last bar's color — clear
+      // here, so give them the bar's own (opaque) color instead.
+      const last = [...candles].reverse().find(c => c.open != null);
+      if (last) {
+        const up = last.close >= last.open;
+        const c = [last.borderColor, last.wickColor, last.color].find(v => v && v !== C_CLEAR) ?? (up ? C_UP : C_DOWN);
+        this._candles.applyOptions({ priceLineColor: c.replace(/rgba\((\d+),\s*(\d+),\s*(\d+),[^)]+\)/, 'rgb($1,$2,$3)') });
+      }
+    } else {
+      this._styleCandles = null;
+      this._candles.applyOptions({ priceLineColor: '' });   // back to the bar's own color
+      this._candles.setData(candles);
+    }
+    this._candleStylePrim?.update();
     this._candleSlicePrim?.update();
     this._pocFanPrim?.update();
     // Alt+H density profile: from its anchor to this bar, once the anchor is revealed.
@@ -1847,7 +2220,7 @@ export class ChartManager {
   /** Click at chart-local (x, y) on a Ctrl+. ranked fan: toggle its support / resistance coloring. True if one was hit. */
   /** Click at chart-local (x, y) on a candle (within its high–low): plain
    * candles faded (see-through, so drawings read through the price action)
-   * ↔ normal, remembered. Last in the click chain — anything else under the
+   * ↔ normal, until the page reloads. Last in the click chain — anything else under the
    * click goes first. True if a candle was hit. */
   toggleFaintAt(x, y) {
     if (!this._engine || this._curN < 0) return false;
@@ -1862,8 +2235,24 @@ export class ChartManager {
 
   _setFaint(on) {
     this._faint = on;
-    try { localStorage.setItem(FAINT_KEY, on ? '1' : '0'); } catch {}
     if (this._curN >= 0) this.reveal(this._curN);
+  }
+
+  /** The candle style (CANDLE_STYLES id), set from the indicator menu's Candles ⚙ — remembered. */
+  get candleStyle() { return this._candleStyle; }
+  setCandleStyle(id) {
+    if (!CANDLE_STYLE_IDS.includes(id) || id === this._candleStyle) return;
+    this._candleStyle = id;
+    try { localStorage.setItem(CANDLE_STYLE_KEY, id); } catch {}
+    if (this._curN >= 0) this.reveal(this._curN);
+    window.dispatchEvent(new CustomEvent('candlestylechange', { detail: id }));   // an open indicator menu re-renders
+  }
+
+  /** Shift+L: the next candle style, with a note on the chart. */
+  cycleCandleStyle() {
+    const next = CANDLE_STYLES[(CANDLE_STYLE_IDS.indexOf(this._candleStyle) + 1) % CANDLE_STYLES.length];
+    this.setCandleStyle(next.id);
+    this._toast?.(`Candle style: ${next.label}`);
   }
 
   toggleFanSrAt(x, y) {

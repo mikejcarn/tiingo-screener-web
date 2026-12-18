@@ -293,6 +293,17 @@ button:hover { background: var(--c-hover); }
 }
 .ind-toggle-row:hover { background: var(--c-hover); color: var(--t10); }
 .ind-toggle-name { white-space: nowrap; }
+.ind-toggle-gear {
+  margin-left: auto; background: transparent; border: none; padding: 0 2px;
+  color: var(--t5); font-size: 14px; line-height: 1; cursor: pointer;
+}
+.ind-toggle-gear:hover, .ind-toggle-gear.open { color: var(--t10); }
+.ind-toggle-settings { border-top: 1px solid var(--b1); border-bottom: 1px solid var(--b1); background: var(--c-hover); }
+.ind-toggle-settings-head {
+  padding: 5px 12px 2px 32px; font-size: 11px; color: var(--t5);
+  text-transform: uppercase; letter-spacing: 0.03em;
+}
+.ind-toggle-sub { padding-left: 32px; }
 
 #list-select { background: var(--c-ctrl); color: var(--t7); border: 1px solid var(--b5); padding: 4px 8px; border-radius: 3px; font-size: 13px; cursor: pointer; }
 #list-select:focus { outline: none; }
