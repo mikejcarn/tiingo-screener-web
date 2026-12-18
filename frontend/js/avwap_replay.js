@@ -225,11 +225,12 @@ const SIGDIFF_LOCAL_R = 10;   // bins (0.1σ each) each side: ±1σ
 // thin): then swings are kept first (most significant first) and in-between
 // candles fill the remaining budget evenly. A full-chart fan of ~1,200 lines
 // would otherwise take ~100ms+ to repaint on every pan/zoom.
-// Clicking a fan cycles FAN_MODES: amber (weighted) → peak red / valley teal,
-// in-between grey (weighted, min/max aVWAPs highlighted) → every line grey at
-// one flat FAN_FLAT_ALPHA, 1px, with only the min/max aVWAPs in color,
-// plus the fan's average aVWAP in amber → every line colored point by point
-// by its own slope (grey flat, teal rising, red falling) → amber.
+// A repeat Alt+. cycles FAN_MODES: every line grey at one flat FAN_FLAT_ALPHA,
+// 1px — the plain fan, where it starts; a click on it adds the special lines
+// (the min/max aVWAPs in color, the fan's average aVWAP in amber) → amber
+// (weighted) → peak red / valley teal, in-between grey (weighted, min/max
+// aVWAPs highlighted) → every line colored point by point by its own slope
+// (grey flat, teal rising, red falling) → off.
 const C_MANUAL_RGB          = '255,193,7';
 const C_PEAK_RGB            = '239,83,80';
 const C_VALLEY_RGB          = '38,166,154';
@@ -264,7 +265,7 @@ const FAN_SLOPE_ALPHA_MAX   = 0.6;
 // is, for its anchor) — colored by slope like 'slope', with the fan's
 // first candle's own average aVWAP on top: neon green where the bar closed
 // above it, magenta where below (the σ candle coloring's extremes).
-const FAN_MODES             = ['amber', 'pv', 'flat', 'slope'];   // 'avg' taken out of the cycle (code kept): add it back to restore
+const FAN_MODES             = ['flat', 'amber', 'pv', 'slope'];   // 'avg' taken out of the cycle (code kept): add it back to restore
 // Volume-at-price bins for _stdevCloudData's histogram.
 const FAN_VP_BINS         = 100;
 // Ctrl+. 'rank' fan — the same full aVWAP set, every line ranked by how it
@@ -3190,7 +3191,8 @@ export class DynamicVWAPEngine {
       if (c.kind === 'valley' && (minI < 0 || this._lows[c.idx]  < this._lows[cands[minI].idx]))  minI = i;
     });
     const fan = {
-      kind, fixedEnd, lo, colorMode: kind === 'rank' ? 'vol' : 'amber', maxI, minI, sig,
+      kind, fixedEnd, lo, colorMode: kind === 'rank' ? 'vol' : FAN_MODES[0], maxI, minI, sig,
+      greyOnly: true,   // 'flat' starts as the plain grey fan; a click adds its special lines
       baseColor: kind === 'sig' ? savedBaseColor() : 0,
       anchors: cands.map(c => c.idx),
       kinds:   cands.map(c => c.kind),
@@ -3317,8 +3319,8 @@ export class DynamicVWAPEngine {
    * its support / resistance view. True if one was hit. */
   toggleFanSrAt(x, y) {
     for (const fan of [...this._manualFans].reverse()) {
-      // An Alt+. fan in 'flat': a click drops its special lines (the min / max
-      // aVWAPs' colors, the average aVWAP), leaving only the grey lines — and back.
+      // An Alt+. fan in 'flat': a click adds its special lines (the min / max
+      // aVWAPs' colors, the average aVWAP) to the plain grey fan — and drops them again.
       if (fan.kind === 'sig' && fan.colorMode === 'flat' && fan.primitive.hitTest(x, y)) {
         fan.greyOnly = !fan.greyOnly;
         this._applyFanColors(fan);
@@ -3334,8 +3336,8 @@ export class DynamicVWAPEngine {
   }
 
   /** A repeat Alt+. / Ctrl+. over a fan's first anchor (or a ranged fan's
-   * end): advance it to the next of FAN_MODES (amber → red/teal weighted →
-   * grey flat → slope-colored) or FAN_RANK_MODES, and past the last removes
+   * end): advance it to the next of FAN_MODES (grey flat → amber → red/teal
+   * weighted → slope-colored) or FAN_RANK_MODES, and past the last removes
    * it. Returns true if a fan was cycled or removed. */
   cycleFanAt(barIdx, kind) {
     const fan = this._fanAt(barIdx, kind);

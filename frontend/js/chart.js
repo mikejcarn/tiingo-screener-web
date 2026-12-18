@@ -396,9 +396,11 @@ export const CANDLE_STYLES = [
   { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the wick a line, the body two triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level); teal on an up day, red on a down day" },
   { id: 'terr',     label: 'New territory', desc: "Each candle bright where it reached prices outside the previous bar's range, dim where it only revisited them — exploring (imbalance) vs rotating (balance)" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
+  { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to switch between plain (grey glow, white dots) and color (glow and dots teal / red too, their strength and the dots' size by volume)" },
 ];
 const CANDLE_STYLE_IDS = CANDLE_STYLES.map(s => s.id);
 const CANDLE_STYLE_KEY = 'chartCandleStyle';
+const RIBBON_COLOR_KEY = 'chartRibbonColor';
 const EQV_AVG_N  = 50;
 const EQV_W_MIN  = 0.12;
 const EQV_W_AVG  = 0.55;
@@ -411,6 +413,7 @@ const C_CLEAR = 'rgba(0,0,0,0)';
 const TRI_BASE    = 0.7;
 const TRI_BODY    = 0.12;
 const TRI_BODY_PX = [1.5, 4];
+const TRI_ROUND   = 0.6;   // the wedges' domed ends: corners dropped this × the half-base (≤ 45% of the wedge)
 // 'terr': the part of each
 // candle inside the previous bar's range with its fill at TERR_DIM opacity,
 // its border at TERR_EDGE and its wick faint (TERR_WICK_DIM); beyond that
@@ -426,12 +429,45 @@ const CTRI_BASE    = 0.75;
 // drawn as a thin line (WAVE_THIN of the slot, held to WAVE_THIN_PX) so the
 // curve's movement reads clearly.
 const WAVE_THIN    = 0.08;
+const WAVE_THIN_PX = [1.2, 2.5];
+const WAVE_SAMPLES = 24;
 // 'wavecb': the wave plus a dot where it crosses the bar's (H + L + C) / 3,
 // in the bar's color — WAVECB_R of the slot in radius, held to WAVECB_R_PX.
 const WAVECB_R    = 0.09;
 const WAVECB_R_PX = [2, 4];
-const WAVE_THIN_PX = [1.2, 2.5];
-const WAVE_SAMPLES = 24;
+// 'ribbon2': every series smoothed (monotone cubic through the bar centres,
+// RIB2_SAMPLES points per bar gap); the range as RIB2_GLOW_LAYERS rings from
+// the cost basis out to the high / low, ring g of N at RIB2_GLOW_ALPHA · g / N
+// of RIB2_GLOW_RGB (faint at the cost basis, brightest at the range's edge,
+// where neighbouring days' highs and lows meet); the close–cost-basis
+// cloud at RIB2_CLOUD_ALPHA; each close a dot in RIB2_CLOSE, RIB2_DOT of the
+// slot in radius, held to RIB2_DOT_PX.
+const RIB2_SAMPLES     = 8;
+const RIB2_GLOW_LAYERS = 5;
+const RIB2_GLOW_ALPHA  = 0.26;
+const RIB2_GLOW_RGB    = '170,180,200';
+const RIB2_CLOUD_ALPHA = 0.42;
+const RIB2_CLOSE       = 'rgba(240,240,240,0.85)';
+const RIB2_DOT         = 0.08;
+const RIB2_DOT_PX      = [1.5, 3];
+// The ribbon's color view (a click: _ribbonColor): the glow rings and dots in teal / red by close vs cost basis (the
+// cloud's rule); each dot's radius RIB3_DOT_MIN … RIB3_DOT_MAX of the slot as
+// the volume ratio r runs RIB3_VOL_LO … RIB3_VOL_HI (eased RIB3_VOL_EASE),
+// held to RIB3_DOT_PX.
+const RIB3_UP_RGB   = '38,166,154';
+const RIB3_DN_RGB   = '239,83,80';
+const RIB3_DOT_MIN  = 0.04;
+const RIB3_DOT_MAX  = 0.24;
+const RIB3_VOL_LO   = 0.5;
+const RIB3_VOL_HI   = 2;
+const RIB3_VOL_EASE = 1.6;   // > 1: average days held down, heavy days rise fast (monotonic, so the volume order is kept)
+const RIB3_DOT_PX   = [1.2, 8];
+// …and every color's strength by the same eased volume ratio g: opacity ×
+// (RIB3_W_MIN + (1 − RIB3_W_MIN) · g). The glow and cloud are each one shape
+// filled with a gradient along the run — a stop per bar — so a switch between
+// teal and red blends across one bar gap instead of cutting.
+const RIB3_W_MIN    = 0.4;    // the glow / cloud strength's floor
+const RIB3_W_EASE   = 0.9;    // …and its own gentler curve (the dots keep RIB3_VOL_EASE)
 
 /** Draws the candles in the current candle style (indicator menu) when it isn't
  * 'standard', from cm._styleCandles (each bar's resolved colors). */
@@ -474,6 +510,11 @@ class CandleStylePrimitive {
           _plainCandle(ctx, b, x, yH, yL, yO, yC, w);
         }
       });
+      return;
+    }
+    if (cm._candleStyle === 'ribbon2') {
+      const color = !!cm._ribbonColor;   // its click view
+      this._drawRibbon2(target, bars, from, to, ts, series, color ? { color, volR: i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; } } : {});
       return;
     }
     if (cm._candleStyle === 'tri') { this._drawTriangles(target, bars, from, to, ts, series, spacing); return; }
@@ -630,6 +671,127 @@ CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to
   });
 };
 
+/** Fritsch–Carlson tangents (dy/dx) for a monotone cubic through (xs, ys):
+ * no piece overshoots its two ends, so a smoothed line never passes a point's
+ * value between neighbours that don't. */
+function _monoTangents(xs, ys) {
+  const n = xs.length, d = [], m = new Array(n).fill(0);
+  if (n < 2) return m;
+  for (let k = 0; k < n - 1; k++) d.push((ys[k + 1] - ys[k]) / ((xs[k + 1] - xs[k]) || 1));
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let k = 1; k < n - 1; k++) m[k] = d[k - 1] * d[k] <= 0 ? 0 : (d[k - 1] + d[k]) / 2;
+  for (let k = 0; k < n - 1; k++) {
+    if (d[k] === 0) { m[k] = m[k + 1] = 0; continue; }
+    const a = m[k] / d[k], b = m[k + 1] / d[k], q = a * a + b * b;
+    if (q > 9) { const t = 3 / Math.sqrt(q); m[k] = t * a * d[k]; m[k + 1] = t * b * d[k]; }
+  }
+  return m;
+}
+
+/** The monotone cubic through (xs, ys), sampled `per` points per gap: [[x, y]]. */
+function _monoSample(xs, ys, per) {
+  const m = _monoTangents(xs, ys), out = [];
+  for (let k = 0; k < xs.length - 1; k++) {
+    const h = xs[k + 1] - xs[k];
+    for (let j = 0; j < per; j++) {
+      const t = j / per, t2 = t * t, t3 = t2 * t;
+      out.push([xs[k] + h * t,
+        (2 * t3 - 3 * t2 + 1) * ys[k] + (t3 - 2 * t2 + t) * h * m[k] + (-2 * t3 + 3 * t2) * ys[k + 1] + (t3 - t2) * h * m[k + 1]]);
+    }
+  }
+  out.push([xs[xs.length - 1], ys[ys.length - 1]]);
+  return out;
+}
+
+/** 'ribbon2' style (RIB2_*): glow and control cloud (smoothed), a dot at each close. */
+CandleStylePrimitive.prototype._drawRibbon2 = function (target, bars, from, to, ts, series, opts = {}) {
+  const runs = [];
+  let run = null;
+  for (let i = Math.max(0, from - 1); i <= Math.min(bars.length - 1, to + 1); i++) {
+    const b = bars[i];
+    const x = b?.open == null ? null : ts.logicalToCoordinate(i);
+    const p = x == null ? null : { x, i, h: series.priceToCoordinate(b.high), l: series.priceToCoordinate(b.low),
+      c: series.priceToCoordinate(b.close), t: series.priceToCoordinate((b.high + b.low + b.close) / 3) };
+    if (!p || p.h == null || p.l == null || p.c == null || p.t == null) { run = null; continue; }
+    if (!run) runs.push(run = []);
+    run.push(p);
+  }
+  target.useMediaCoordinateSpace(({ context: ctx }) => {
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    const band = (top, bot) => {   // fill between two sampled lines (same xs)
+      ctx.beginPath();
+      top.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      for (let k = bot.length - 1; k >= 0; k--) ctx.lineTo(bot[k][0], bot[k][1]);
+      ctx.closePath(); ctx.fill();
+    };
+    for (const pts of runs) {
+      if (pts.length < 2) continue;
+      const xs = pts.map(p => p.x);
+      const S = key => _monoSample(xs, pts.map(p => p[key]), RIB2_SAMPLES);
+      const sT = S('t'), sC = S('c');
+      // 1. the glow: rings from the cost basis out to the high / low, each
+      //    brighter than the one inside it
+      const at = f => [_monoSample(xs, pts.map(p => p.t + (p.h - p.t) * f), RIB2_SAMPLES),
+                       _monoSample(xs, pts.map(p => p.t + (p.l - p.t) * f), RIB2_SAMPLES)];
+      let [inUp, inDn] = [sT, sT];
+      // (opts.color) a gradient along the run: per bar, teal / red by close vs
+      // cost basis, its strength by volume — one stop each, blending between.
+      const volLin = p => Math.max(0, Math.min(1, ((opts.volR?.(p.i) ?? 1) - RIB3_VOL_LO) / (RIB3_VOL_HI - RIB3_VOL_LO)));
+      const volG = p => Math.pow(volLin(p), RIB3_VOL_EASE);    // the dots: exaggerated
+      const volW = p => Math.pow(volLin(p), RIB3_W_EASE);      // the colors: gentler
+      const grad = opts.color ? (alpha => {
+        const x0 = pts[0].x, span = (pts[pts.length - 1].x - x0) || 1;
+        const gr = ctx.createLinearGradient(x0, 0, x0 + span, 0);
+        for (const p of pts) {
+          const w = RIB3_W_MIN + (1 - RIB3_W_MIN) * volW(p);
+          gr.addColorStop(Math.max(0, Math.min(1, (p.x - x0) / span)), `rgba(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB},${(alpha * w).toFixed(3)})`);
+        }
+        return gr;
+      }) : null;
+      for (let g = 1; g <= RIB2_GLOW_LAYERS; g++) {
+        const [up, dn] = at(g / RIB2_GLOW_LAYERS);
+        const alpha = (RIB2_GLOW_ALPHA * g / RIB2_GLOW_LAYERS).toFixed(3);
+        if (grad) { ctx.fillStyle = grad(+alpha); band(up, inUp); band(inDn, dn); }
+        else {
+          ctx.fillStyle = `rgba(${RIB2_GLOW_RGB},${alpha})`;
+          band(up, inUp); band(inDn, dn);   // the ring's upper and lower halves
+        }
+        inUp = up; inDn = dn;
+      }
+      // 2. the control cloud: close vs cost basis, split where they cross
+      //    (y grows downward: close above the cost basis ⇔ c < t)
+      const upC = `rgba(38,166,154,${RIB2_CLOUD_ALPHA})`, dnC = `rgba(239,83,80,${RIB2_CLOUD_ALPHA})`;
+      if (grad) { ctx.fillStyle = grad(RIB2_CLOUD_ALPHA * 1.6); band(sC, sT); }   // one blended cloud
+      else for (let k = 0; k < sC.length - 1; k++) {
+        const [x0, c0] = sC[k], [x1, c1] = sC[k + 1], t0 = sT[k][1], t1 = sT[k + 1][1];
+        const d0 = t0 - c0, d1 = t1 - c1;   // > 0: close above
+        const quad = (xa, ca, ta, xb, cb, tb, col) => {
+          ctx.fillStyle = col; ctx.beginPath();
+          ctx.moveTo(xa, ca); ctx.lineTo(xb, cb); ctx.lineTo(xb, tb); ctx.lineTo(xa, ta); ctx.closePath(); ctx.fill();
+        };
+        if (d0 * d1 >= 0) quad(x0, c0, t0, x1, c1, t1, d0 + d1 >= 0 ? upC : dnC);
+        else {
+          const u = d0 / (d0 - d1), xm = x0 + (x1 - x0) * u, ym = c0 + (c1 - c0) * u;
+          quad(x0, c0, t0, xm, ym, ym, d0 > 0 ? upC : dnC);
+          quad(xm, ym, ym, x1, c1, t1, d1 > 0 ? upC : dnC);
+        }
+      }
+      // 3. the closes: a dot each, at the bar's centre
+      const spacing = pts.length > 1 ? (pts[pts.length - 1].x - pts[0].x) / (pts.length - 1) : 6;
+      const r = Math.max(RIB2_DOT_PX[0], Math.min(RIB2_DOT_PX[1], spacing * RIB2_DOT));
+      for (const p of pts) {
+        let rr = r;
+        if (opts.color) {   // teal / red by close vs cost basis; sized by volume
+          ctx.fillStyle = `rgb(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB})`;
+ const g = volG(p);
+          rr = Math.max(RIB3_DOT_PX[0], Math.min(RIB3_DOT_PX[1], spacing * (RIB3_DOT_MIN + (RIB3_DOT_MAX - RIB3_DOT_MIN) * g)));
+        } else ctx.fillStyle = RIB2_CLOSE;
+        ctx.beginPath(); ctx.arc(p.x, p.c, rr, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  });
+};
+
 /** 'tri' style (TRI_*): the body a line open → close, each wick a triangle
  * pointing in at the body — its base at the high (upper wick) or the low
  * (lower wick), its tip on the body's end — in the bar's colors (its edge,
@@ -653,10 +815,15 @@ CandleStylePrimitive.prototype._drawTriangles = function (target, bars, from, to
       // candles read as the plain ones do: see-through fill, clear outline).
       const half = Math.max(bw / 2, spacing * TRI_BASE / 2), tip = bw / 2;
       const upW = yTop - yH > 0.5, loW = yL - yBot > 0.5;
+      // Each wedge's wide end a dome, not a flat cap: its peak exactly at the
+      // high (low) in the middle, its corners dropped dU (dL) toward the body —
+      // a quadratic with its control as far past the extreme as the corners
+      // sit inside it peaks right on the extreme, never past it.
+      const dU = Math.min(half * TRI_ROUND, (yTop - yH) * 0.45), dL = Math.min(half * TRI_ROUND, (yL - yBot) * 0.45);
       ctx.beginPath();
-      if (upW) { ctx.moveTo(x - half, yH); ctx.lineTo(x + half, yH); } else ctx.moveTo(x + tip, yTop);
+      if (upW) { ctx.moveTo(x - half, yH + dU); ctx.quadraticCurveTo(x, yH - dU, x + half, yH + dU); } else ctx.moveTo(x + tip, yTop);
       ctx.lineTo(x + tip, yTop); ctx.lineTo(x + tip, yBot);
-      if (loW) { ctx.lineTo(x + half, yL); ctx.lineTo(x - half, yL); }
+      if (loW) { ctx.lineTo(x + half, yL - dL); ctx.quadraticCurveTo(x, yL + dL, x - half, yL - dL); }
       ctx.lineTo(x - tip, yBot); ctx.lineTo(x - tip, yTop);
       ctx.closePath();
       _fillStroke(ctx, fill, edge);
@@ -922,7 +1089,8 @@ export class ChartManager {
     this._candleMode  = 'standard';   // live candle coloring, see CANDLE_MODES
     this._faint = false;   // faded plain candles (toggleFaintAt) — off again on each page load
     try { localStorage.removeItem('chartFaintCandles'); } catch {}   // (it used to be remembered)
-    const savedStyle = { wave: 'wavecb' }[localStorage.getItem(CANDLE_STYLE_KEY)] ?? localStorage.getItem(CANDLE_STYLE_KEY);   // (the plain wave became 'wavecb')
+    const savedStyle = { wave: 'wavecb', ribbon: 'ribbon2', ribbon3: 'ribbon2' }[localStorage.getItem(CANDLE_STYLE_KEY)] ?? localStorage.getItem(CANDLE_STYLE_KEY);
+    this._ribbonColor = localStorage.getItem(RIBBON_COLOR_KEY) === '1' || localStorage.getItem(CANDLE_STYLE_KEY) === 'ribbon3';   // the ribbon's click view, remembered   // (the plain wave became 'wavecb')
     this._candleStyle = CANDLE_STYLE_IDS.includes(savedStyle) ? savedStyle : 'standard';   // indicator menu: Candles ⚙
     this._styleCandles = null;
     this._candleEndIdx = null;        // ranged coloring's end bar (',' then Shift+K), null = to the current bar
@@ -2197,6 +2365,22 @@ export class ChartManager {
   /** Click at chart-local (x, y) on a candle inside the HVN / LVN split
    * coloring's span ('vpsplit'): switch it to relative volume ('relvol',
    * out of the Shift+K cycle) and back. True if one was hit. */
+  /** Click at chart-local (x, y) on the 'ribbon2' candle style, within a bar's
+   * high–low: switch it between plain and color (_ribbonColor), remembered,
+   * with a note on the chart. True if one was hit. */
+  clickRibbonAt(x, y) {
+    if (this._candleStyle !== 'ribbon2' || !this._engine || this._curN < 0) return false;
+    const i = this.barIndexAtX(x);
+    if (i == null || i > this._curN) return false;
+    const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
+    if (yH == null || yL == null || y < yH - 6 || y > yL + 6) return false;
+    this._ribbonColor = !this._ribbonColor;
+    try { localStorage.setItem(RIBBON_COLOR_KEY, this._ribbonColor ? '1' : '0'); } catch {}
+    this.reveal(this._curN);
+    this._toast?.(this._ribbonColor ? 'Ribbon: color — teal / red by control, strength and dot size by volume' : 'Ribbon: plain');
+    return true;
+  }
+
   clickVpsplitAt(x, y) {
     if (this._candleMode !== 'vpsplit' || !this._engine || this._curN < 0) return false;
     const i = this.barIndexAtX(x);
