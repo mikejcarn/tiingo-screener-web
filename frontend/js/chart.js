@@ -424,7 +424,7 @@ const TRI_SOFT    = 0.35;
 // bar's range, full width at TRI_SIG_FULL); 3 + wicks under TRI_MIN_SHARE of
 // the range a plain thin line; 4 + a round-ended crossbar at the close, wider than any balloon.
 const TRI_VIEW_KEY   = 'chartTriView';
-const TRI_ORDER      = [9, 7];   // the fish with everything (italic gap days, ligature groups) in one weight ↔ in font weights by volume   // the click order: the fish (with serifs) in one weight ↔ in font weights by volume; views 0 – 6 (the original and the steps toward these) kept in code, out of the cycle
+const TRI_ORDER      = [9, 10, 7];   // gap days tilted (9) or as bubbles (10), one weight; then font weights (7, tilted) — 11 (a diacritic, clashed with the fin) kept in code, out of the cycle   // the fish with everything (italic gap days, ligature groups) in one weight ↔ in font weights by volume   // the click order: the fish (with serifs) in one weight ↔ in font weights by volume; views 0 – 6 (the original and the steps toward these) kept in code, out of the cycle
 // Views 6 / 7 — the candle font: 6 the fish in three weights by the day's
 // volume against its 50-bar average (light under TRI_W_LIGHT×, bold from
 // TRI_W_BOLD×), TRI_WEIGHTS scaling the stem, tail, crossbar and dot and
@@ -436,7 +436,15 @@ const TRI_W_BOLD     = 1.5;
 const TRI_WEIGHTS    = { light: 0.6, regular: 1, bold: 1.75 };
 const TRI_HEADS      = { light: 0.85, regular: 1, bold: 1.15 };
 const TRI_SERIF_PX   = 4;
-const TRI_VIEWS      = 10;   // (9: 8 plus italic gap days and ligature inside days)
+const TRI_VIEWS      = 12;   // (10 / 11: 9 with its gap days marked by bubbles / a diacritic instead of the tilt)
+const TRI_BUBBLE_PX  = [1, 2.6];     // view 10: the bubbles' radii, largest next to the fish, shrinking away from it…
+const TRI_BUBBLE_GAP = 7;            // …one per this many px of the gap (2 – TRI_BUBBLE_MAX of them)
+const TRI_BUBBLE_MAX = 6;
+const TRI_BUBBLE_OFF = 3;            // the first bubble's gap past the glyph's high / low (px)…
+const TRI_BUBBLE_STEP = 6;           // …and between bubbles
+const TRI_ACCENT_W   = 4;            // view 11: the ˆ / ˇ — half-width (px)…
+const TRI_ACCENT_H   = 3;            // …height…
+const TRI_ACCENT_OFF = 4;            // …and its distance past the glyph's high / low   // (9: 8 plus italic gap days and ligature inside days)
 const TRI_GAP_SHARE  = 0.5;    // view 9: a gap of at least this × the previous bar's range…
 const TRI_ITALIC     = 0.12;   // …leans its glyph this much (horizontal per vertical px)…
 const TRI_ITALIC_MAX = 0.15;    // …its top and bottom shifted at most this × the slot
@@ -1275,7 +1283,7 @@ CandleStylePrimitive.prototype._drawTriViews = function (target, bars, from, to,
     // going back from an outside day, every earlier day still within its
     // high–low tucks right toward it. Each chain at most TRI_LIG_MAX days.
     const tuck = new Map(), lig = new Set();
-    if (view === 9 || view === 7) {   // (both modes)
+    if (view === 9 || view === 7 || view === 10 || view === 11) {   // (every mode)
       const within = (j, k) => bars[j]?.high != null && bars[k]?.high != null && bars[j].high <= bars[k].high && bars[j].low >= bars[k].low;
       const lo = Math.max(1, from - TRI_LIG_MAX - 1), hi = Math.min(bars.length - 2, to + TRI_LIG_MAX + 1);
       let m = null, n = 0;
@@ -1301,7 +1309,7 @@ CandleStylePrimitive.prototype._drawTriViews = function (target, bars, from, to,
       // leans like italic type; an inside day (its high and low within the
       // previous bar's) is set narrower and tucked toward that bar's glyph
       const pb = bars[i - 1], b = bars[i];
-      const x = (view === 9 || view === 7) && b?.open != null && pb?.high != null ? ts.logicalToCoordinate(i) : null;
+      const x = (view === 9 || view === 7 || view === 10 || view === 11) && b?.open != null && pb?.high != null ? ts.logicalToCoordinate(i) : null;
       if (x == null) { glyph(i); continue; }
       const gap = Math.abs(b.open - pb.close) >= TRI_GAP_SHARE * Math.max(1e-9, pb.high - pb.low);
       const grouped = lig.has(i), dir = tuck.get(i) ?? 0;
@@ -1311,7 +1319,7 @@ CandleStylePrimitive.prototype._drawTriViews = function (target, bars, from, to,
       if (grouped) {   // narrower, nudged toward its group's anchor bar (left to a mother bar, right to an outside day)
         ctx.translate(x + dir * spacing * TRI_LIG_SHIFT, 0); ctx.scale(TRI_LIG_SCALE, 1); ctx.translate(-x, 0);
       }
-      if (gap) {   // the lean, about the bar's middle, capped so its ends shift at most TRI_ITALIC_MAX × the slot, however tall
+      if (gap && (view === 9 || view === 7)) {   // the lean, about the bar's middle, capped so its ends shift at most TRI_ITALIC_MAX × the slot, however tall
         const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
         const halfH = yH != null && yL != null ? Math.max(1, Math.abs(yL - yH) / 2) : 1;
         // The fish's head leans forward (right) when the gap went its way — a
@@ -1325,6 +1333,38 @@ CandleStylePrimitive.prototype._drawTriViews = function (target, bars, from, to,
       }
       glyph(i);
       ctx.restore();
+      if (gap && (view === 10 || view === 11)) {
+        const { fill, edge } = _shapeColors(b), col = edge ?? fill;
+        if (col) {
+          ctx.fillStyle = col; ctx.strokeStyle = col;
+          const gapUp = b.open > pb.close;
+          if (view === 10) {   // bubbles: on the fish's own column, BEHIND the jump — under it after a gap up, over it after a gap down, the push that sent it — shrinking away from it, more the bigger the gap; following the glyph when a ligature tucks it
+            const y0 = series.priceToCoordinate(pb.close), y1 = series.priceToCoordinate(b.open);
+            const yE = series.priceToCoordinate(gapUp ? b.low : b.high);
+            const xg = x + (grouped ? dir * spacing * TRI_LIG_SHIFT : 0);
+            if (y0 != null && y1 != null && yE != null) {
+              const bd = gapUp ? 1 : -1;   // the bubbles' way: down under a gap up, up over a gap down
+              const nb = Math.max(2, Math.min(TRI_BUBBLE_MAX, Math.floor(Math.abs(y1 - y0) / TRI_BUBBLE_GAP)));
+              let y = yE + bd * (TRI_BUBBLE_OFF + TRI_BUBBLE_PX[1]);
+              for (let k = 0; k < nb; k++) {
+                const t = nb > 1 ? k / (nb - 1) : 0, r = TRI_BUBBLE_PX[1] - (TRI_BUBBLE_PX[1] - TRI_BUBBLE_PX[0]) * t;
+                ctx.beginPath(); ctx.arc(xg, y, r, 0, Math.PI * 2); ctx.fill();
+                y += bd * TRI_BUBBLE_STEP;
+              }
+            }
+          } else {   // the diacritic: ˆ above the glyph on a gap up, ˇ below it on a gap down
+            const yE = series.priceToCoordinate(gapUp ? b.high : b.low);
+            if (yE != null) {
+              const sgn = gapUp ? -1 : 1, yb = yE + sgn * TRI_ACCENT_OFF;
+              ctx.lineWidth = 1.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+              ctx.beginPath();
+              ctx.moveTo(x - TRI_ACCENT_W, yb); ctx.lineTo(x, yb + sgn * TRI_ACCENT_H); ctx.lineTo(x + TRI_ACCENT_W, yb);
+              ctx.stroke();
+              ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+            }
+          }
+        }
+      }
     }
   });
 };
@@ -2991,7 +3031,9 @@ export class ChartManager {
     this.reveal(this._curN);
     this._toast?.({
       7: 'Triangles: fish — in font weights, light / regular / bold by the day\'s volume vs its 50-bar average; italic gap days, ligature groups',
-      9: 'Triangles: fish — one weight; italic gap days, contained days grouped as ligatures',
+      9: 'Triangles: fish — one weight; gap days tilted (italic), contained days grouped as ligatures',
+      10: 'Triangles: fish — gap days marked by bubbles behind the jump: under the fish after a gap up, over it after a gap down, more the bigger the gap',
+      11: 'Triangles: fish — gap days marked by a diacritic, ˆ above a gap up, ˇ below a gap down',
     }[this._triView] ?? 'Triangles');
     return true;
   }
