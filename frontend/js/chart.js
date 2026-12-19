@@ -393,7 +393,7 @@ export const CANDLE_STYLES = [
   { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
   { id: 'equivol',  label: 'Equivolume', desc: "Candlevolume: each candle's width shows its volume against the 50-bar average before it — thin when quiet, about half a slot at the average, nearly touching its neighbours at 2× and above" },
   { id: 'tri',      label: 'Triangles', desc: "The body as a line from open to close; the wick on the candle's side as a triangle pointing in at the body — an up candle's lower wick (its base at the low), a down candle's upper wick (at the high), widest where price was pushed back — and the other wick the same shape as a hollow loop (outline only)" },
-  { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the body two filled triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level), and the wicks as an outer diamond outline, unfilled, from that wide point up to the high and down to the low; teal on an up day, red on a down day" },
+  { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the wick a line, the body two triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level); teal on an up day, red on a down day" },
   { id: 'terr',     label: 'New territory', desc: "Each candle bright where it reached prices outside the previous bar's range, dim where it only revisited them — exploring (imbalance) vs rotating (balance)" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
   { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: lines (the default — thin grey high / low curves, the cost-basis line and a ring at each close, teal / red by control, no cloud; strength and ring size by volume) → stems (no grey curves: each day's wick a teal / red line straight up and down from its ring, over the filled cloud, no edge line; all at one strength, volume in the ring size only) → pins (no ribbon at all: each day a thin wick high to low, a thick stroke from its close to its cost basis, and a filled dot at the close, all teal / red, stronger and the dot bigger on heavier days) → plain (grey glow, a faint white line through the closes, dots sized by volume, teal / red by close vs cost basis, and at each close a white circle reaching its cost basis) → zones (a range-trading picture: the glow's upper half a teal overbought zone, its lower half a red oversold zone; the inner close–cost-basis ribbon and the dots in the color of the zone the close leans into, grey at mid-range; dot size by volume)" },
@@ -426,7 +426,8 @@ const TERR_WICK_NEW = 3;     // the wick beyond the previous bar's range: bold (
 // 'ctri': the two body triangles' shared base, CTRI_BASE of the slot wide, on
 // the bar's (H + L + C) / 3.
 const CTRI_BASE    = 0.75;
-const CTRI_WICK_W  = 2;      // its outlines' width (px): the outer wick diamond and the body's border
+const CTRI_WICK_W  = 2.5;    // its wick line's width (px), and the body's border
+const CTRI_WICK_IN = 3;      // how far the wick runs into each tip (px), so it reads as attached
 // 'wave': one cubic per bar (_waveTurns), WAVE_SAMPLES points along it,
 // drawn as a thin line (WAVE_THIN of the slot, held to WAVE_THIN_PX) so the
 // curve's movement reads clearly.
@@ -678,18 +679,26 @@ CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to
         // close lie either side of the level, else the triangle to the farther
         // of them (the nearer one sits inside it).
         const above = Math.min(yO, yC, yT), below = Math.max(yO, yC, yT);
-        // The wicks as the diamond's outer outline, unfilled: from the wide
-        // point (the base's two corners, on the level) up to the high and down
-        // to the low — each side only where the range reaches past the body.
-        const oc = wick || edge || fill;
-        if (oc) {
-          const hi = Math.min(yH, yL), lo = Math.max(yH, yL);
-          ctx.strokeStyle = oc; ctx.lineWidth = CTRI_WICK_W; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-          ctx.beginPath();
-          if (above - hi > 0.5) { ctx.moveTo(x - half, yT); ctx.lineTo(x, hi); ctx.lineTo(x + half, yT); }
-          if (lo - below > 0.5) { ctx.moveTo(x - half, yT); ctx.lineTo(x, lo); ctx.lineTo(x + half, yT); }
-          ctx.stroke();
-          ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
+        // The wick, around the shape: centred on the same x as the triangles'
+        // tips (not pixel-rounded, so it can't sit half a pixel off them) and
+        // run into each tip (CTRI_WICK_IN), so line and body always meet.
+        const wc = wick || edge || fill;
+        if (wc) {
+          ctx.fillStyle = wc;
+          const hi = Math.min(yH, yL), lo = Math.max(yH, yL), ov = CTRI_WICK_IN;
+          const ww = CTRI_WICK_W;
+          // Each a rounded-ended stroke: its outer end capped by a half-circle
+          // that ends exactly on the high / low (one path, filled once).
+          const r = ww / 2;
+          const wickTo = (yEnd, yIn) => {   // yEnd: the high / low; yIn: the end inside the tip
+            const d = yIn > yEnd ? 1 : -1, yc = yEnd + d * r;   // the cap's centre, r inside the extreme
+            ctx.beginPath();
+            if ((yIn - yc) * d > 0) ctx.rect(x - r, Math.min(yc, yIn), ww, Math.abs(yIn - yc));
+            ctx.moveTo(x + r, yc); ctx.arc(x, yc, r, 0, Math.PI * 2);
+            ctx.fill('nonzero');
+          };
+          if (above - hi > 0.5) wickTo(hi, Math.min(above + ov, below));
+          if (lo - below > 0.5) wickTo(lo, Math.max(below - ov, above));
         }
         ctx.beginPath();
         ctx.moveTo(x - half, yT);
