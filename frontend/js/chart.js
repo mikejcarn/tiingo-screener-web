@@ -468,7 +468,7 @@ const TRI_FIN_FORK   = 0.4;
 const TRI_FIN_HEAVY  = 1.2;   // a heavy fin (the whole forked shape) this much bigger; a light one a plain solid triangle
 const TRI_FIN_JOIN   = 0.6;   // the tail line runs into the fin to this share of its height (so they connect)
 const TRI_CLOSE_PX   = 2.5;    // the close crossbar: this thick, round-ended…
-const TRI_CLOSE_OVER = 3;      // …reaching this far (px) past the widest a balloon can be, each side  // every corner of a candle softened over this × the half-base (≤ 45% of a side)
+const TRI_CLOSE_OVER = 3;      // …reaching this far (px) past the widest a balloon can be, each side
 // 'terr': the part of each
 // candle inside the previous bar's range with its fill at TERR_DIM opacity,
 // its border at TERR_EDGE and its wick faint (TERR_WICK_DIM); beyond that
