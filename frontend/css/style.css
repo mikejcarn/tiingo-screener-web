@@ -347,6 +347,10 @@ button:hover { background: var(--c-hover); }
 .btn-help-nav.active { color: var(--t10); border-color: var(--t5); background: var(--c-raised); }
 .btn-theme-toggle { background: var(--c-hover); color: var(--t8); border: 1px solid var(--b6); }
 .btn-theme-toggle:hover { background: var(--c-raised); border-color: var(--t4); color: var(--t9); }
+/* the fullscreen button, last in the top-right corner, styled to match */
+#btn-fullscreen { background: var(--c-hover); color: var(--t8); border: 1px solid var(--b6); border-radius: 3px; cursor: pointer; font-size: 13px; padding: 0 9px; }
+#btn-fullscreen:hover { background: var(--c-raised); border-color: var(--t4); color: var(--t9); }
+#btn-fullscreen.active { color: var(--ac); border-color: rgba(var(--teal-rgb),0.4); }
 
 /* ── Chart area ───────────────────────────────────────────── */
 #chart-container {

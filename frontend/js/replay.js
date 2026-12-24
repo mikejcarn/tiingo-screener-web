@@ -18,7 +18,7 @@ let panes    = [];        // oscillator pane layouts from server (osc_panes.py)
 let N        = 0;
 let current  = 0;
 let playing  = false;
-let fps      = 8;
+let fps      = 2;
 let playTimer = null;
 let autoFit    = localStorage.getItem('replay_autofit') === 'true';
 let lockMode   = localStorage.getItem('replay_lock_mode')   || null;
@@ -105,12 +105,11 @@ export function getIndicatorState() {
 
 /** The indicator menu's Candles ⚙: { styles: CANDLE_STYLES, current }. */
 export function getCandleStyleState() {
-  const current = chart?.candleStyle ?? (CANDLE_STYLES.some(s => s.id === localStorage.getItem('chartCandleStyle')) ? localStorage.getItem('chartCandleStyle') : 'standard');
+  const current = chart?.candleStyle ?? 'standard';   // (candle styles reset on each page load)
   return { styles: CANDLE_STYLES, current };
 }
 export function setCandleStyle(id) {
   if (chart) chart.setCandleStyle(id);
-  else try { localStorage.setItem('chartCandleStyle', id); } catch {}
 }
 
 export function toggleIndicatorVisible(name, visible) {
@@ -639,11 +638,12 @@ function _wireControls() {
     if (!e.shiftKey && chart.toggleKnotGreyAt(cx, cy)) return;       // Shift+B: a crossing — dots → links → lines (→ grey aVWAPs, first step) → dots
     if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
     if (!e.shiftKey && chart.clickVpsplitAt(cx, cy)) return;   // Shift+K HVN / LVN split: a candle in its span — ↔ relative volume
-    if (!e.shiftKey && chart.clickTriAt(cx, cy)) return;       // the Triangles candle style: its base / reach views
+    if (!e.shiftKey && chart.clickTriAt(cx, cy)) return;       // the Triangles candle style: (one view now — falls through to fading)
     if (!e.shiftKey && chart.clickRibbonAt(cx, cy)) return;    // the Ribbon candle style: lines → stems → pins → plain → color
+    if (e.shiftKey && chart.cycleSelfLevelAt(cx, cy)) return;       // Wave's self-referenced view: all → strict → middle
     if (chart.toggleProfileAt(cx, cy, e.shiftKey) || e.shiftKey) return;
     if (chart.toggleFanSrAt(cx, cy)) return;
-    chart.toggleFaintAt(cx, cy);   // last: a plain click on a candle fades / restores the candles
+    chart.toggleFaintAt(cx, cy);   // last: a plain click on a candle — Standard: its next view (plain / faded / equivolume / new territory); else fades / restores the candles
   });
 
   window.addEventListener('mousemove', (e) => {
@@ -662,7 +662,7 @@ function _wireControls() {
   });
 
   fpsInput.addEventListener('change', () => {
-    fps = Math.max(1, Math.min(60, parseInt(fpsInput.value) || 8));
+    fps = Math.max(1, Math.min(60, parseInt(fpsInput.value) || 2));
     fpsInput.value = fps;
   });
   document.getElementById('fps-spin-up').addEventListener('click',   () => { fps = Math.min(60, fps + 1); fpsInput.value = fps; });

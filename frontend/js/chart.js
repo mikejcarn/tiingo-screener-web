@@ -391,14 +391,41 @@ function _candleBodyWidth(barSpacing, pr) {
 // kept (scaling, crosshair, hit tests) but drawn transparent.
 export const CANDLE_STYLES = [
   { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
-  { id: 'equivol',  label: 'Equivolume', desc: "Candlevolume: each candle's width shows its volume against the 50-bar average before it — thin when quiet, about half a slot at the average, nearly touching its neighbours at 2× and above" },
-  { id: 'tri',      label: 'Triangles', desc: "The body as a line from open to close; the wick on the candle's side as a triangle pointing in at the body — an up candle's lower wick (its base at the low), a down candle's upper wick (at the high), widest where price was pushed back — and the other wick the same shape as a hollow loop (outline only)" },
-  { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the wick a line, the body two triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level); teal on an up day, red on a down day" },
-  { id: 'terr',     label: 'New territory', desc: "Each candle bright where it reached prices outside the previous bar's range, dim where it only revisited them — exploring (imbalance) vs rotating (balance) — with an orange box at each candle's cost-basis level, (high + low + close) / 3, taller on heavier days" },
+  { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level, sized by the day's volume — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
   { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: lines (the default — thin grey high / low curves, the cost-basis line in faded volume orange, thicker on heavier days, and a ring at each close, teal / red by control, no cloud; ring strength and size by volume) → stems (no grey curves: each day's wick a teal / red line straight up and down from its ring, and the cost-basis line running through every wick; all at one strength, volume in the ring size only) → pins (no ribbon at all: each day a thin wick high to low, a thick stroke from its close to its cost basis, and a filled dot at the close — one size for every day — all teal / red, stronger on heavier days) → plain (grey glow, a faint white line through the closes, dots sized by volume, teal / red by close vs cost basis, and at each close a white circle reaching its cost basis) → zones (a range-trading picture: the glow's upper half a teal overbought zone, its lower half a red oversold zone; the inner close–cost-basis ribbon and the dots in the color of the zone the close leans into, grey at mid-range; dot size by volume)" },
 ];
 const CANDLE_STYLE_IDS = CANDLE_STYLES.map(s => s.id);
+// Standard's click views (a plain click on a candle steps them, remembered):
+// the normal-candle set — plain and faded each, for the standard candles,
+// equivolume and new territory. Equivolume and new territory are drawn as
+// their own styles internally (_candleStyle) but live here, not in the
+// Shift+L / menu list.
+const NORMAL_STYLES = [
+  { id: 'equivol',  label: 'Equivolume', desc: "Candlevolume: each candle's width shows its volume against the 50-bar average before it — thin when quiet, about half a slot at the average, nearly touching its neighbours at 2× and above — with a volume-orange box across each body at its cost-basis level, (high + low + close) / 3, taller the heavier the day" },
+  { id: 'terr',     label: 'New territory', desc: "Each candle bright where it reached prices outside the previous bar's range, dim where it only revisited them — exploring (imbalance) vs rotating (balance) — with an orange box at each candle's cost-basis level, (high + low + close) / 3, taller on heavier days" },
+];
+const NORMAL_SET = [
+  { style: 'standard', faint: false, label: 'plain' },
+  { style: 'standard', faint: true,  label: 'plain, faded' },
+  { style: 'equivol',  faint: false, label: 'equivolume' },
+  { style: 'equivol',  faint: true,  label: 'equivolume, faded' },
+  { style: 'terr',     faint: false, label: 'new territory' },
+  { style: 'terr',     faint: true,  label: 'new territory, faded' },
+];
+const NORMAL_VIEW_KEY = 'chartNormalView';
+// The Cost basis style's click views: the fish ('tri') and the diamonds
+// ('ctri', drawn as its own style internally), each plain or faded.
+const COST_STYLES = [
+  { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the wick a line, the body two triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level); teal on an up day, red on a down day" },
+];
+const COST_SET = [
+  { style: 'tri',  faint: false, label: 'fish' },
+  { style: 'tri',  faint: true,  label: 'fish, faded' },
+  { style: 'ctri', faint: false, label: 'diamonds' },
+  { style: 'ctri', faint: true,  label: 'diamonds, faded' },
+];
+const DRAW_STYLE_IDS = [...CANDLE_STYLE_IDS, ...NORMAL_STYLES.map(s => s.id), ...COST_STYLES.map(s => s.id)];
 const CANDLE_STYLE_KEY = 'chartCandleStyle';
 const RIBBON_VIEW_KEY  = 'chartRibbonView';    // its click view: 'lines' (default) → 'stems' → 'pins' → 'plain' → 'color'
 const EQV_AVG_N  = 50;
@@ -424,7 +451,7 @@ const TRI_SOFT    = 0.35;
 // bar's range, full width at TRI_SIG_FULL); 3 + wicks under TRI_MIN_SHARE of
 // the range a plain thin line; 4 + a round-ended crossbar at the close, wider than any balloon.
 const TRI_VIEW_KEY   = 'chartTriView';
-const TRI_ORDER      = [9, 10, 7];   // gap days tilted (9) or as bubbles (10), one weight; then font weights (7, tilted) — 11 (a diacritic, clashed with the fin) kept in code, out of the cycle   // the fish with everything (italic gap days, ligature groups) in one weight ↔ in font weights by volume   // the click order: the fish (with serifs) in one weight ↔ in font weights by volume; views 0 – 6 (the original and the steps toward these) kept in code, out of the cycle
+const TRI_ORDER      = [10];   // the fish with gap bubbles — the only view now (the tilt, diacritic and font-weight views were removed; views 0 – 8 remain as steps in the code)   // gap days tilted (9) or as bubbles (10), one weight; then font weights (7, tilted) — 11 (a diacritic, clashed with the fin) kept in code, out of the cycle   // the fish with everything (italic gap days, ligature groups) in one weight ↔ in font weights by volume   // the click order: the fish (with serifs) in one weight ↔ in font weights by volume; views 0 – 6 (the original and the steps toward these) kept in code, out of the cycle
 // Views 6 / 7 — the candle font: 6 the fish in three weights by the day's
 // volume against its 50-bar average (light under TRI_W_LIGHT×, bold from
 // TRI_W_BOLD×), TRI_WEIGHTS scaling the stem, tail, crossbar and dot and
@@ -442,12 +469,8 @@ const TRI_BUBBLE_GAP = 7;            // …one per this many px of the gap (2 �
 const TRI_BUBBLE_MAX = 6;
 const TRI_BUBBLE_OFF = 3;            // the first bubble's gap past the glyph's high / low (px)…
 const TRI_BUBBLE_STEP = 6;           // …and between bubbles
-const TRI_ACCENT_W   = 4;            // view 11: the ˆ / ˇ — half-width (px)…
-const TRI_ACCENT_H   = 3;            // …height…
-const TRI_ACCENT_OFF = 4;            // …and its distance past the glyph's high / low   // (9: 8 plus italic gap days and ligature inside days)
-const TRI_GAP_SHARE  = 0.5;    // view 9: a gap of at least this × the previous bar's range…
-const TRI_ITALIC     = 0.12;   // …leans its glyph this much (horizontal per vertical px)…
-const TRI_ITALIC_MAX = 0.15;    // …its top and bottom shifted at most this × the slot
+const TRI_FADE_ALPHA = 0.4;    // faded fish (a click): the whole glyph at this one strength
+const TRI_GAP_SHARE  = 0.5;    // a gap: an open at least this × the previous bar's range from its close (marked by bubbles)
 const TRI_LIG_SCALE  = 0.65;   // an inside day's glyph this narrow…
 const TRI_LIG_SHIFT  = 0.22;   // …and nudged this × the slot toward its group's anchor
 const TRI_LIG_MAX    = 8;      // a ligature chain at most this many days   // (8: the fish with serifs, one weight — 7 without the volume weights)   // (5: + the weight from the bar's cost basis out to its extreme, and the dot filled when its failed probe stayed shy of the previous bar's cost basis, hollow when it crossed it)
@@ -507,6 +530,69 @@ const WAVE_SAMPLES = 24;
 // its 50-bar average (eased RIB3_VOL_EASE), held to WAVECB_R_PX.
 const WAVECB_R    = [0.05, 0.24];
 const WAVECB_R_PX = [1.5, 8];
+// Wave + cost basis's click views (a click on a candle steps them; reset on
+// each page load): the curve, the curve faded, the tape (straight legs with a
+// pause at the cost basis), the tape faded.
+const WAVE_SET = [
+  { lines: false, faint: false, label: 'curves' },
+  { lines: false, faint: true,  label: 'curves, faded' },
+  { lines: true,  faint: false, label: 'tape — a simulated lower-timeframe path: open → nearer extreme → cost basis (a pause there) → other extreme → close' },
+  { lines: true,  faint: true,  label: 'tape, faded' },
+  { lines: true,  faint: false, read: true, label: 'tape, read — solid where the body accepted it, thin and dashed through the wicks (rejected); each pause linked to the next (cost-basis stairs)' },
+  { lines: true,  faint: true,  read: true, label: 'tape, read, faded' },
+  { lines: true,  faint: false, cb: true, label: 'tape vs cost basis — grey tape, orange cost-basis stairs, a teal / red stem from each day\'s cost basis to its close, ▲ / ▼ where price and cost basis diverge' },
+  { lines: true,  faint: true,  cb: true, label: 'tape vs cost basis, faded' },
+  { lines: true,  faint: false, cb: true, self: true, label: 'tape vs cost basis, self-referenced — ▲ / ▼ against the low / high each close breaks (no window), sized by how far back it reaches, linked to it' },
+  { lines: true,  faint: true,  cb: true, self: true, label: 'tape vs cost basis, self-referenced, faded' },
+];
+// Wave's tape views: each bar a path of straight legs across its slot —
+// open → the extreme nearer the open → the cost basis, (H + L + C) / 3,
+// where it pauses (a flat run: the day's trading building its average,
+// longer and thicker the heavier the day) → the other extreme → the close —
+// each leg's width in the slot by how far it travels (one steady speed),
+// so the time spent reads as in a lower-timeframe tape.
+const WAVEL_DWELL    = [0.12, 0.42];  // the pause: this share of the slot, quiet → heavy (2× the 50-bar average)
+const WAVEL_W_PX     = [1.2, 2];      // the legs' width…
+const WAVEL_DWELL_PX = [1.6, 4];      // …and the pause's, quiet → heavy
+// The read views: the path through the wicks (prices beyond the body —
+// probed and rejected) thin and dashed; the stairs joining each day's pause to
+// the next, in volume orange.
+const WAVEL_REJ_W     = 0.9;          // the rejected (wick) stretches' width
+const WAVEL_REJ_ALPHA = 0.55;         // …and strength
+const WAVEL_REJ_DASH  = [2, 2];
+const WAVEL_STAIR_W     = 1;
+const WAVEL_STAIR_ALPHA = 0.55;       // (× WAVEL_STAIR_FAINT when faded)
+const WAVEL_STAIR_FAINT = 0.5;
+// The 'vs cost basis' views: the tape in grey behind; the stairs heavier, as
+// the reference line; a stem from each day's cost basis to its close (teal
+// above it, red below — where price closed against the day's value); and a
+// divergence mark where the close makes a new WAVEL_DIV_N-bar low (high)
+// while the cost basis holds above (below) where it was at the window's
+// lowest (highest) close — price pressing one way, value not following.
+const WAVEL_CB_TAPE_ALPHA = 0.35;     // the grey tape's strength
+const WAVEL_CB_STAIR_W    = 2;
+const WAVEL_CB_STAIR_ALPHA = 0.95;
+const WAVEL_CB_STEM_W     = 2;
+const WAVEL_CB_STEM_ALPHA = 0.85;
+const WAVEL_DIV_N         = 10;        // the window for a new low / high (bars before this one)
+const WAVEL_DIV_MIN       = 0.1;       // the cost basis must hold by at least this share of the day's range
+const WAVEL_DIV_R         = 3.5;       // the ▲ / ▼'s half-width (px)
+const WAVEL_DIV_GAP       = 6;         // its gap below the low / above the high (px)
+const C_TAPE_GREY = 'rgb(150,150,150)';
+// The self-referenced divergences (no window, no margin): a close's reach is
+// the span back to the last close beyond it; the level it breaks is the
+// extreme close inside that span, which must itself have been the extreme
+// for at least as long as it has stood before today;
+// the mark fires when the day's cost basis holds on the far side of that
+// level's own cost basis (like for like). Its size grows with log2(reach).
+const WAVEL_SELF_R    = [2.5, 8];     // the mark's half-width range (px)
+const WAVEL_SELF_K    = 1.1;          // px per doubling of the reach
+const WAVEL_SELF_LINK_ALPHA = 0.6;
+const WAVEL_SELF_DASH = [3, 3];
+const WAVEL_SELF_HOLLOW_W = 1;
+const WAVEL_SELF_HOLLOW_FILL = 0.2;   // its inside
+const WAVEL_SELF_HOLLOW_MIN = 4;      // and never smaller than this, so the opening shows   // a self-referenced mark heavier in volume than its level's day: outlined
+const SELF_LEVELS = ['all', 'strict', 'middle'];   // Shift+click steps them; opens on 'all'
 // 'ribbon2': every series smoothed (monotone cubic through the bar centres,
 // RIB2_SAMPLES points per bar gap); the range as RIB2_GLOW_LAYERS rings from
 // the cost basis out to the high / low, ring g of N at RIB2_GLOW_ALPHA · g / N
@@ -647,6 +733,10 @@ class CandleStylePrimitive {
       this._drawPlainPlus(target, bars, from, to, ts, series, spacing, cm._candleStyle, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; });
       return;
     }
+    if (cm._candleStyle === 'wavecb' && WAVE_SET[cm._waveView ?? 0].lines) {   // its tape views: the simulated lower-timeframe path
+      this._drawWaveLines(target, bars, from, to, ts, series, spacing, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; }, WAVE_SET[cm._waveView ?? 0].read ? 'read' : WAVE_SET[cm._waveView ?? 0].self ? 'cbself' : WAVE_SET[cm._waveView ?? 0].cb ? 'cb' : 'plain');
+      return;
+    }
     if (cm._candleStyle === 'wave' || cm._candleStyle === 'wavecb') {
       this._drawWave(target, bars, from, to, ts, series, spacing);
       if (cm._candleStyle === 'wavecb') target.useMediaCoordinateSpace(({ context: ctx }) => {   // the cost-basis dots, on the curves
@@ -704,6 +794,7 @@ class CandleStylePrimitive {
           ctx.strokeStyle = edge; ctx.lineWidth = 1;
           ctx.strokeRect(x - w / 2 + 0.5, top + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
         }
+        _costBox(ctx, series, b, x, w, r, cm._faint);   // the cost-basis level, as on New territory
       }
     });
   }
@@ -849,27 +940,31 @@ CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to
       ctx.beginPath(); ctx.rect(x0, 0, spacing, pH); ctx.rect(x0, pL, spacing, mediaSize.height - pL); ctx.clip();
       _plainCandle(ctx, b, x, yH, yL, yO, yC, w, TERR_WICK_NEW);
       ctx.restore();
-      {   // the bar's cost-basis level: a volume-orange box across it, its height by volume
-        const yT = series.priceToCoordinate((b.high + b.low + b.close) / 3);
-        if (yT != null) {
-          // snapped to whole pixels, a clear pixel inside the 1 px outline on
-          // each side, so no anti-aliased edge of the tick touches the border
-          const gv = volR ? Math.pow(Math.max(0, Math.min(1, (volR(i) - RIB3_VOL_LO) / (RIB3_VOL_HI - RIB3_VOL_LO))), RIB3_VOL_EASE) : 0;
-          const th = Math.round(TERR_CB_PX[0] + (TERR_CB_PX[1] - TERR_CB_PX[0]) * gv);
-          const bl = Math.round(x - w / 2), br = Math.round(x + w / 2);   // the body's pixel edges
-          const x0 = w >= 6 ? bl + 2 : bl, tw = w >= 6 ? (br - 2) - x0 : Math.max(2, br - bl);
-          const y0 = Math.round(yT - th / 2);
-          if (this._cm._faint) ctx.globalAlpha = TERR_CB_FAINT;   // faded with the candles (a click)
-          ctx.fillStyle = TERR_CB_EDGE;   // a dark edge above and below only, so the orange reads over teal / red bodies
-          ctx.fillRect(x0, y0 - 1, tw, 1); ctx.fillRect(x0, y0 + th, tw, 1);
-          ctx.fillStyle = `rgba(${RGB_VOLUME},${TERR_CB_ALPHA})`;
-          ctx.fillRect(x0, y0, tw, th);
-          ctx.globalAlpha = 1;
-        }
-      }
+      _costBox(ctx, series, b, x, w, volR ? volR(i) : null, this._cm._faint);
     }
   });
 };
+
+/** The bar's cost-basis level, (H + L + C) / 3: a volume-orange box across its
+ * body, its height by the day's volume against its average (volRatio; null →
+ * the thinnest). Shared by New territory and Equivolume. */
+function _costBox(ctx, series, b, x, w, volRatio, faint) {
+  const yT = series.priceToCoordinate((b.high + b.low + b.close) / 3);
+  if (yT == null) return;
+  // snapped to whole pixels, a clear pixel inside the 1 px outline on
+  // each side, so no anti-aliased edge of the tick touches the border
+  const gv = volRatio != null ? Math.pow(Math.max(0, Math.min(1, (volRatio - RIB3_VOL_LO) / (RIB3_VOL_HI - RIB3_VOL_LO))), RIB3_VOL_EASE) : 0;
+  const th = Math.round(TERR_CB_PX[0] + (TERR_CB_PX[1] - TERR_CB_PX[0]) * gv);
+  const bl = Math.round(x - w / 2), br = Math.round(x + w / 2);   // the body's pixel edges
+  const x0 = w >= 6 ? bl + 2 : bl, tw = w >= 6 ? (br - 2) - x0 : Math.max(2, br - bl);
+  const y0 = Math.round(yT - th / 2);
+  if (faint) ctx.globalAlpha = TERR_CB_FAINT;   // faded with the candles (a click)
+  ctx.fillStyle = TERR_CB_EDGE;   // a dark edge above and below only, so the orange reads over teal / red bodies
+  ctx.fillRect(x0, y0 - 1, tw, 1); ctx.fillRect(x0, y0 + th, tw, 1);
+  ctx.fillStyle = `rgba(${RGB_VOLUME},${TERR_CB_ALPHA})`;
+  ctx.fillRect(x0, y0, tw, th);
+  ctx.globalAlpha = 1;
+}
 
 /** Fritsch–Carlson tangents (dy/dx) for a monotone cubic through (xs, ys):
  * no piece overshoots its two ends, so a smoothed line never passes a point's
@@ -1128,7 +1223,21 @@ CandleStylePrimitive.prototype._ribbonLines = function (ctx, pts, xs, S, sT, sC,
  * wick: a thin line from the body's end to the extreme, ending in a dot. Pieces drawn apart, in the bar's colors. (The
  * original view puts its filled wedge on the other side.) */
 CandleStylePrimitive.prototype._drawTriViews = function (target, bars, from, to, ts, series, spacing, view, volR = null) {
-  target.useMediaCoordinateSpace(({ context: ctx }) => {
+  target.useMediaCoordinateSpace(({ context: realCtx }) => {
+    // Faded (a click): each fish's parts overlap (body, head, necks, fin,
+    // crossbar), so see-through colors per part stacked unevenly. Instead the
+    // fish are drawn opaque on a layer of their own, then laid down at one
+    // even strength (TRI_FADE_ALPHA).
+    const faded = !!this._cm?._faint;
+    let ctx = realCtx, layer = null;
+    if (faded) {
+      layer = document.createElement('canvas');
+      layer.width = realCtx.canvas.width; layer.height = realCtx.canvas.height;
+      ctx = layer.getContext('2d');
+      ctx.setTransform(realCtx.getTransform());
+    }
+    const opq = c => (faded && c ? c.replace(/rgba\(([^,]+),([^,]+),([^,]+),[^)]*\)/, 'rgb($1,$2,$3)') : c);
+    const colorsOf = b => { const k = _shapeColors(b); return { fill: opq(k.fill), edge: opq(k.edge), wick: opq(k.wick) }; };
     const bw0 = Math.max(TRI_BODY_PX[0], Math.min(TRI_BODY_PX[1], spacing * TRI_BODY));
     const fullHalf0 = Math.max(bw0 / 2, spacing * TRI_BASE / 2);
     // One glyph (view 9 wraps it in its italic / ligature transform, below).
@@ -1146,7 +1255,7 @@ CandleStylePrimitive.prototype._drawTriViews = function (target, bars, from, to,
       const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
       const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
       if (x == null || yH == null || yL == null || yO == null || yC == null) return;
-      const { fill, edge } = _shapeColors(b);
+      const { fill, edge } = colorsOf(b);
       const solid = fill ?? edge, line = edge ?? fill;
       if (!solid) return;
       const up = b.close >= b.open, range = Math.max(1e-9, yL - yH);
@@ -1306,7 +1415,7 @@ CandleStylePrimitive.prototype._drawTriViews = function (target, bars, from, to,
     for (let i = from; i <= to; i++) {
       // view 9 — the candle font's italic and ligatures: a gap day (opened at
       // least TRI_GAP_SHARE of the previous bar's range away from its close)
-      // leans like italic type; an inside day (its high and low within the
+      // gets its bubbles (below); an inside day (its high and low within the
       // previous bar's) is set narrower and tucked toward that bar's glyph
       const pb = bars[i - 1], b = bars[i];
       const x = (view === 9 || view === 7 || view === 10 || view === 11) && b?.open != null && pb?.high != null ? ts.logicalToCoordinate(i) : null;
@@ -1314,31 +1423,18 @@ CandleStylePrimitive.prototype._drawTriViews = function (target, bars, from, to,
       const gap = Math.abs(b.open - pb.close) >= TRI_GAP_SHARE * Math.max(1e-9, pb.high - pb.low);
       const grouped = lig.has(i), dir = tuck.get(i) ?? 0;
       if (!gap && !grouped) { glyph(i); continue; }
-      const yc = series.priceToCoordinate((b.high + b.low) / 2) ?? 0;
       ctx.save();
       if (grouped) {   // narrower, nudged toward its group's anchor bar (left to a mother bar, right to an outside day)
         ctx.translate(x + dir * spacing * TRI_LIG_SHIFT, 0); ctx.scale(TRI_LIG_SCALE, 1); ctx.translate(-x, 0);
       }
-      if (gap && (view === 9 || view === 7)) {   // the lean, about the bar's middle, capped so its ends shift at most TRI_ITALIC_MAX × the slot, however tall
-        const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
-        const halfH = yH != null && yL != null ? Math.max(1, Math.abs(yL - yH) / 2) : 1;
-        // The fish's head leans forward (right) when the gap went its way — a
-        // teal fish after a gap up, a red one (head at the bottom) diving after
-        // a gap down — and back (left), losing momentum, when it went against it.
-        const fishUp = b.close >= b.open, gapUp = b.open > pb.close;
-        const headForward = fishUp === gapUp;
-        const topRight = fishUp ? headForward : !headForward;   // a red fish's head is at the bottom
-        const k = Math.min(TRI_ITALIC, spacing * TRI_ITALIC_MAX / halfH) * (topRight ? 1 : -1);
-        ctx.transform(1, 0, -k, 1, k * yc, 0);
-      }
       glyph(i);
       ctx.restore();
-      if (gap && (view === 10 || view === 11)) {
-        const { fill, edge } = _shapeColors(b), col = edge ?? fill;
+      if (gap) {
+        const { fill, edge } = colorsOf(b), col = edge ?? fill;
         if (col) {
           ctx.fillStyle = col; ctx.strokeStyle = col;
           const gapUp = b.open > pb.close;
-          if (view === 10) {   // bubbles: on the fish's own column, BEHIND the jump — under it after a gap up, over it after a gap down, the push that sent it — shrinking away from it, more the bigger the gap; following the glyph when a ligature tucks it
+          {   // bubbles: on the fish's own column, BEHIND the jump — under it after a gap up, over it after a gap down, the push that sent it — shrinking away from it, more the bigger the gap; following the glyph when a ligature tucks it
             const y0 = series.priceToCoordinate(pb.close), y1 = series.priceToCoordinate(b.open);
             const yE = series.priceToCoordinate(gapUp ? b.low : b.high);
             const xg = x + (grouped ? dir * spacing * TRI_LIG_SHIFT : 0);
@@ -1352,19 +1448,16 @@ CandleStylePrimitive.prototype._drawTriViews = function (target, bars, from, to,
                 y += bd * TRI_BUBBLE_STEP;
               }
             }
-          } else {   // the diacritic: ˆ above the glyph on a gap up, ˇ below it on a gap down
-            const yE = series.priceToCoordinate(gapUp ? b.high : b.low);
-            if (yE != null) {
-              const sgn = gapUp ? -1 : 1, yb = yE + sgn * TRI_ACCENT_OFF;
-              ctx.lineWidth = 1.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-              ctx.beginPath();
-              ctx.moveTo(x - TRI_ACCENT_W, yb); ctx.lineTo(x, yb + sgn * TRI_ACCENT_H); ctx.lineTo(x + TRI_ACCENT_W, yb);
-              ctx.stroke();
-              ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
-            }
           }
         }
       }
+    }
+    if (layer) {   // the faded fish, laid down at one strength
+      realCtx.save();
+      realCtx.setTransform(1, 0, 0, 1, 0, 0);
+      realCtx.globalAlpha = TRI_FADE_ALPHA;
+      realCtx.drawImage(layer, 0, 0);
+      realCtx.restore();
     }
   });
 };
@@ -1537,6 +1630,223 @@ CandleStylePrimitive.prototype._drawWave = function (target, bars, from, to, ts,
       }
       ctx.stroke();
       ctx.restore();
+    }
+  });
+};
+
+/** Wave + cost basis's lines view (WAVE_SET, WAVEL_*): each bar a simulated
+ * lower-timeframe path in straight legs — open → the extreme nearer the open
+ * → the cost basis, a flat pause there (its length and weight by volume) →
+ * the other extreme → the close — the legs' widths in the slot by their
+ * travel; in the bar's colors. */
+CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to, ts, series, spacing, volR, mode = 'plain') {
+  const read = mode === 'read', vsCb = mode === 'cb' || mode === 'cbself', selfRef = mode === 'cbself';
+  const faint = !!this._cm?._faint;
+  target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const pauses = [];   // the read views' stairs: each bar's pause { i, x0, x1, y }
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (b?.open == null) continue;
+      const x = ts.logicalToCoordinate(i);
+      const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+      const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+      const yT = series.priceToCoordinate((b.high + b.low + b.close) / 3);
+      if (x == null || yH == null || yL == null || yO == null || yC == null || yT == null) continue;
+      const up = b.close >= b.open;
+      const pick = [b.borderColor, b.wickColor, b.color].find(c => c && c !== C_CLEAR);
+      const color = pick ?? (b.borderColor == null && b.wickColor == null && b.color == null ? (up ? C_UP : C_DOWN) : null);
+      if (!color) continue;
+      const tapeColor = vsCb ? C_TAPE_GREY : color;
+      // the extreme nearer the open first (as a tick simulator would); a tie goes the day's way (an up day dips first)
+      const dHi = Math.abs(yO - yH), dLo = Math.abs(yO - yL);
+      const lowFirst = dLo < dHi || (dLo === dHi && up);
+      const e1 = lowFirst ? yL : yH, e2 = lowFirst ? yH : yL;
+      const r = volR(i), g = Math.pow(Math.max(0, Math.min(1, (r - RIB3_VOL_LO) / (RIB3_VOL_HI - RIB3_VOL_LO))), RIB3_VOL_EASE);
+      const dwell = WAVEL_DWELL[0] + (WAVEL_DWELL[1] - WAVEL_DWELL[0]) * g;
+      const legs = [Math.abs(e1 - yO), Math.abs(yT - e1), Math.abs(e2 - yT), Math.abs(yC - e2)];
+      const tot = legs.reduce((a, c) => a + c, 0);
+      const xl = x - spacing / 2, W = spacing, move = W * (1 - dwell);
+      const share = k => tot > 0 ? move * legs[k] / tot : move / 4;
+      let xx = xl;
+      const P = [[xx, yO]];
+      xx += share(0); P.push([xx, e1]);
+      xx += share(1); P.push([xx, yT]);
+      const d0 = xx; xx += W * dwell; const d1 = xx; P.push([xx, yT]);
+      xx += share(2); P.push([xx, e2]);
+      xx += share(3); P.push([xx, yC]);
+      const legW = Math.max(WAVEL_W_PX[0], Math.min(WAVEL_W_PX[1], spacing * WAVE_THIN));
+      const path = () => { ctx.beginPath(); P.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py))); };
+      ctx.strokeStyle = tapeColor;
+      if (vsCb) {   // the tape as grey context; the pause stays (in grey) as the day's value
+        ctx.save();
+        ctx.beginPath(); ctx.rect(xl, 0, spacing, mediaSize.height); ctx.clip();
+        ctx.globalAlpha = WAVEL_CB_TAPE_ALPHA * (faint ? 0.6 : 1);
+        ctx.lineWidth = legW; path(); ctx.stroke();
+        pauses.push({ i, x0: d0, x1: d1, y: yT, cb: (b.high + b.low + b.close) / 3, yC, xC: xx, yH, yL });
+      } else if (!read) {
+        ctx.save();
+        ctx.beginPath(); ctx.rect(xl, 0, spacing, mediaSize.height); ctx.clip();
+        ctx.lineWidth = legW; path(); ctx.stroke();
+      } else {
+        // The body's band [open, close] is what the day kept: the path solid
+        // there; beyond it (the wicks — probed, then given back) thin and dashed.
+        const bTop = Math.min(yO, yC) - 0.5, bBot = Math.max(yO, yC) + 0.5;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(xl, bTop, spacing, bBot - bTop); ctx.clip();
+        ctx.lineWidth = legW; path(); ctx.stroke();
+        ctx.restore();
+        ctx.save();
+        ctx.beginPath(); ctx.rect(xl, 0, spacing, bTop); ctx.rect(xl, bBot, spacing, mediaSize.height - bBot); ctx.clip();
+        ctx.globalAlpha = WAVEL_REJ_ALPHA; ctx.lineWidth = WAVEL_REJ_W; ctx.setLineDash(WAVEL_REJ_DASH);
+        path(); ctx.stroke();
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
+        ctx.restore();
+        ctx.save();
+        ctx.beginPath(); ctx.rect(xl, 0, spacing, mediaSize.height); ctx.clip();
+        pauses.push({ i, x0: d0, x1: d1, y: yT, cb: (b.high + b.low + b.close) / 3 });
+      }
+      // the pause at the cost basis, heavier by the day's volume
+      ctx.lineWidth = WAVEL_DWELL_PX[0] + (WAVEL_DWELL_PX[1] - WAVEL_DWELL_PX[0]) * g;
+      ctx.beginPath(); ctx.moveTo(d0, yT); ctx.lineTo(d1, yT); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+    if (vsCb) {
+      const fa = faint ? WAVEL_STAIR_FAINT : 1;
+      // The stems: each day's cost basis (the pause's end) straight to its
+      // close level — how far, and which side, price finished from value.
+      ctx.lineWidth = WAVEL_CB_STEM_W; ctx.lineCap = 'butt';
+      ctx.globalAlpha = WAVEL_CB_STEM_ALPHA * fa;
+      for (const p of pauses) {
+        if (Math.abs(p.yC - p.y) < 0.5) continue;
+        const xm = (p.x0 + p.x1) / 2;
+        ctx.strokeStyle = p.yC < p.y ? C_UP : C_DOWN;   // (pixels: smaller y = higher price)
+        ctx.beginPath(); ctx.moveTo(xm, p.y); ctx.lineTo(xm, p.yC); ctx.stroke();
+      }
+      ctx.lineCap = 'round';
+      // The stairs, heavier: the reference line the price action is read against.
+      ctx.lineWidth = WAVEL_CB_STAIR_W; ctx.globalAlpha = WAVEL_CB_STAIR_ALPHA * fa;
+      ctx.strokeStyle = `rgb(${RGB_VOLUME})`;
+      ctx.beginPath();
+      pauses.forEach((p, k) => {
+        if (k && p.i === pauses[k - 1].i + 1) ctx.lineTo(p.x0, p.y); else ctx.moveTo(p.x0, p.y);
+        ctx.lineTo(p.x1, p.y);
+      });
+      ctx.stroke();
+      // Divergences, as of each bar (only bars up to it): a new N-bar low close
+      // with the cost basis held above its level at the window's lowest close
+      // (▲, teal, under the low) — or the mirror at highs (▼, red, over the high).
+      const cbOf = j => (bars[j].high + bars[j].low + bars[j].close) / 3;
+      ctx.globalAlpha = fa;
+      if (selfRef) {
+        const tri = (xm, y, r, dir, col, hollow = false) => {   // dir 1: ▲ (tip up, below y); -1: ▼
+          ctx.beginPath(); ctx.moveTo(xm, y); ctx.lineTo(xm + r, y + dir * r * 1.6); ctx.lineTo(xm - r, y + dir * r * 1.6); ctx.closePath();
+          if (hollow) {   // a faint fill inside a thin outline: reads as open even when small
+            ctx.save(); ctx.globalAlpha *= WAVEL_SELF_HOLLOW_FILL; ctx.fillStyle = col; ctx.fill(); ctx.restore();
+            ctx.strokeStyle = col; ctx.lineWidth = WAVEL_SELF_HOLLOW_W; ctx.lineJoin = 'round'; ctx.stroke();
+          } else { ctx.fillStyle = col; ctx.fill(); }
+        };
+        const sizeOf = reach => Math.max(WAVEL_SELF_R[0], Math.min(WAVEL_SELF_R[1], WAVEL_SELF_R[0] + WAVEL_SELF_K * Math.log2(Math.max(1, reach))));
+        // side 1: lows (▲); -1: highs (▼). Only bars up to i are read.
+        const level = [2, 0, 1][this._cm?._selfLevel ?? 0];   // SELF_LEVELS order → the test's 0 strict / 1 middle / 2 all
+        const test = (i, side) => {
+          const c = bars[i].close, beyond = v => side > 0 ? v < c : v > c;
+          let k = i - 1, jx = -1;
+          for (; k >= 0; k--) {
+            const v = bars[k]?.close;
+            if (v == null) break;
+            if (beyond(v)) break;   // the last close beyond today's: the reach ends there
+            if (jx < 0 || (side > 0 ? v < bars[jx].close : v > bars[jx].close)) jx = k;   // the extreme close inside the span
+          }
+          if (jx < 0 || jx === i - 1) return null;   // no level, or no retest (price never left it)
+          const lv = bars[jx].close;
+          if (lv === c) return null;                  // a tie, not a break
+          // how much the level must matter (Shift+click steps it; each a ratio
+          // of the chart's own spans, no fixed numbers):
+          //   strict — it was the extreme close for at least as long as it
+          //            has stood before today (its reach back ≥ bars to today);
+          //   middle — for at least as long as price took to swing away from
+          //            it (its reach back ≥ bars from it to the swing's far end);
+          //   all    — any level that was retested.
+          if (level < 2) {
+            let r = jx - 1;
+            for (; r >= 0; r--) { const v = bars[r]?.close; if (v == null || (side > 0 ? v < lv : v > lv)) break; }
+            let need = i - jx;
+            if (level === 1) {
+              let mx = jx + 1;
+              for (let m = jx + 2; m < i; m++) if (side > 0 ? bars[m].close > bars[mx].close : bars[m].close < bars[mx].close) mx = m;
+              need = mx - jx;
+            }
+            if (jx - r < need) return null;
+          }
+          const cb = cbOf(i);
+          const cbL = cbOf(jx);   // like for like: today's value against the broken level's own value
+          if (side > 0 ? !(cb > cbL) : !(cb < cbL)) return null;
+          return { jx, reach: i - k };
+        };
+        for (const p of pauses) {
+          const i = p.i, xm = (p.x0 + p.x1) / 2;
+          for (const side of [1, -1]) {
+            const d = test(i, side);
+            if (!d) continue;
+            const col = side > 0 ? C_UP : C_DOWN, r = sizeOf(d.reach);
+            // the link: from the broken level (its close) to today's close
+            const xj = ts.logicalToCoordinate(d.jx), yj = series.priceToCoordinate(bars[d.jx].close);
+            if (xj != null && yj != null) {
+              ctx.save();
+              ctx.globalAlpha = WAVEL_SELF_LINK_ALPHA * fa; ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash(WAVEL_SELF_DASH);
+              ctx.beginPath(); ctx.moveTo(xj, yj); ctx.lineTo(xm, p.yC); ctx.stroke();
+              ctx.restore();
+            }
+            // volume, against the broken level's own day: lighter → solid (the
+            // push has dried up: exhaustion); heavier → hollow (it was met and
+            // held: absorption)
+            const vAt = k => +(this._cm?._bars?.[k]?.Volume ?? this._cm?._bars?.[k]?.volume ?? 0) || 0;
+            const lighter = !(vAt(i) > vAt(d.jx));
+            const rr = lighter ? r : Math.max(r, WAVEL_SELF_HOLLOW_MIN);
+            if (side > 0) tri(xm, p.yL + WAVEL_DIV_GAP, rr, 1, col, !lighter);
+            else tri(xm, p.yH - WAVEL_DIV_GAP, rr, -1, col, !lighter);
+          }
+        }
+      }
+      for (const p of (selfRef ? [] : pauses)) {
+        const i = p.i, b = bars[i];
+        if (i < WAVEL_DIV_N) continue;
+        let jLo = -1, jHi = -1;
+        for (let j = i - WAVEL_DIV_N; j < i; j++) {
+          if (bars[j]?.close == null) { jLo = jHi = -1; break; }
+          if (jLo < 0 || bars[j].close < bars[jLo].close) jLo = j;
+          if (jHi < 0 || bars[j].close > bars[jHi].close) jHi = j;
+        }
+        if (jLo < 0) continue;
+        const hold = WAVEL_DIV_MIN * (b.high - b.low);
+        const xm = (p.x0 + p.x1) / 2, r = WAVEL_DIV_R;
+        if (b.close < bars[jLo].close && cbOf(i) > cbOf(jLo) + hold) {   // bullish: price lower, value not
+          const y = p.yL + WAVEL_DIV_GAP;
+          ctx.fillStyle = C_UP;
+          ctx.beginPath(); ctx.moveTo(xm, y); ctx.lineTo(xm + r, y + r * 1.6); ctx.lineTo(xm - r, y + r * 1.6); ctx.closePath(); ctx.fill();
+        }
+        if (b.close > bars[jHi].close && cbOf(i) < cbOf(jHi) - hold) {   // bearish: price higher, value not
+          const y = p.yH - WAVEL_DIV_GAP;
+          ctx.fillStyle = C_DOWN;
+          ctx.beginPath(); ctx.moveTo(xm, y); ctx.lineTo(xm + r, y - r * 1.6); ctx.lineTo(xm - r, y - r * 1.6); ctx.closePath(); ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+    // The cost-basis stairs: each pause's end joined to the next bar's pause
+    // start — a stepped trail of where each day's trading centred.
+    if (read) {
+      ctx.lineWidth = WAVEL_STAIR_W; ctx.setLineDash([]);
+      ctx.globalAlpha = WAVEL_STAIR_ALPHA * (this._cm?._faint ? WAVEL_STAIR_FAINT : 1);
+      for (let k = 1; k < pauses.length; k++) {
+        const a = pauses[k - 1], c = pauses[k];
+        if (c.i !== a.i + 1 || c.cb === a.cb) continue;
+        ctx.strokeStyle = `rgb(${RGB_VOLUME})`;
+        ctx.beginPath(); ctx.moveTo(a.x1, a.y); ctx.lineTo(c.x0, c.y); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
     }
   });
 };
@@ -1737,11 +2047,15 @@ export class ChartManager {
     this._candleMode  = 'standard';   // live candle coloring, see CANDLE_MODES
     this._faint = false;   // faded plain candles (toggleFaintAt) — off again on each page load
     try { localStorage.removeItem('chartFaintCandles'); } catch {}   // (it used to be remembered)
-    const savedStyle = { wave: 'wavecb', ribbon: 'ribbon2', ribbon3: 'ribbon2' }[localStorage.getItem(CANDLE_STYLE_KEY)] ?? localStorage.getItem(CANDLE_STYLE_KEY);
-    const tv = localStorage.getItem(TRI_VIEW_KEY);
-    this._triView = tv != null && TRI_ORDER.includes(+tv) ? +tv : TRI_ORDER[0];   // (any other saved view, now out of the cycle: the fish)   // Triangles' click view, remembered (the fish view by default)
-    this._ribbonView = ['lines', 'stems', 'pins', 'plain', 'color'].includes(localStorage.getItem(RIBBON_VIEW_KEY)) ? localStorage.getItem(RIBBON_VIEW_KEY) : 'lines';   // the ribbon's click view, remembered   // (the plain wave became 'wavecb')
-    this._candleStyle = CANDLE_STYLE_IDS.includes(savedStyle) ? savedStyle : 'standard';   // indicator menu: Candles ⚙
+    // Candle styles start fresh on every page load: Standard (plain), each
+    // style's click view at its default — nothing carried over from last time.
+    try { for (const k of [CANDLE_STYLE_KEY, TRI_VIEW_KEY, RIBBON_VIEW_KEY, NORMAL_VIEW_KEY]) localStorage.removeItem(k); } catch {}
+    this._triView = TRI_ORDER[0];
+    this._ribbonView = 'lines';
+    this._normalView = 0;
+    this._waveView = 0;
+    this._costView = 0;
+    this._candleStyle = 'standard';   // indicator menu: Candles ⚙ (for this visit only)
     this._styleCandles = null;
     this._candleEndIdx = null;        // ranged coloring's end bar (',' then Shift+K), null = to the current bar
     this._candleSliced = false;       // Shift+J: per-price slices instead of whole candles
@@ -3021,13 +3335,12 @@ export class ChartManager {
   /** Click at chart-local (x, y) on the Triangles candle style, within a bar's
    * high–low: its next click view (TRI_VIEW_KEY), remembered, with a note. */
   clickTriAt(x, y) {
-    if (this._candleStyle !== 'tri' || !this._engine || this._curN < 0) return false;
+    if (this._candleStyle !== 'tri' || TRI_ORDER.length < 2 || !this._engine || this._curN < 0) return false;   // (one view: a click fades the candles instead)
     const i = this.barIndexAtX(x);
     if (i == null || i > this._curN) return false;
     const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
     if (yH == null || yL == null || y < yH - 6 || y > yL + 6) return false;
     this._triView = TRI_ORDER[(TRI_ORDER.indexOf(this._triView ?? TRI_ORDER[0]) + 1) % TRI_ORDER.length];
-    try { localStorage.setItem(TRI_VIEW_KEY, String(this._triView)); } catch {}
     this.reveal(this._curN);
     this._toast?.({
       7: 'Triangles: fish — in font weights, light / regular / bold by the day\'s volume vs its 50-bar average; italic gap days, ligature groups',
@@ -3046,7 +3359,6 @@ export class ChartManager {
     if (yH == null || yL == null || y < yH - 6 || y > yL + 6) return false;
     const order = ['lines', 'stems', 'pins', 'plain', 'color'];
     this._ribbonView = order[(order.indexOf(this._ribbonView ?? 'lines') + 1) % order.length];
-    try { localStorage.setItem(RIBBON_VIEW_KEY, this._ribbonView); } catch {}
     this.reveal(this._curN);
     this._toast?.({ lines: 'Ribbon: lines — grey high / low, the cost-basis line and a ring at each close, teal / red',
                     stems: 'Ribbon: stems — each close a ring with its wick up and down, teal / red, and the cost-basis line through the wicks',
@@ -3087,9 +3399,61 @@ export class ChartManager {
     if (i == null || i > this._curN) return false;
     const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
     if (yH == null || yL == null || y < yH - 4 || y > yL + 4) return false;
+    if (this._isCost()) {   // the Cost basis set: fish / diamonds, each plain or faded
+      this._engine.pushUndoStep({ faint: { prev: this._faint, cost: this._costView ?? 0 } });
+      this._setCostView(((this._costView ?? 0) + 1) % COST_SET.length);
+      this._toast?.(`Cost basis: ${COST_SET[this._costView].label}`);
+      return true;
+    }
+    if (this._candleStyle === 'wavecb') {   // Wave + cost basis: curves / tape, each plain or faded
+      this._engine.pushUndoStep({ faint: { prev: this._faint, wave: this._waveView ?? 0 } });
+      this._setWaveView(((this._waveView ?? 0) + 1) % WAVE_SET.length);
+      this._toast?.(`Wave: ${WAVE_SET[this._waveView].label}`);
+      return true;
+    }
+    if (this._isNormal()) {   // the normal-candle set: its next view (Shift+X / Ctrl+Z steps back)
+      this._engine.pushUndoStep({ faint: { prev: this._faint, normal: this._normalView ?? 0 } });
+      this._setNormalView(((this._normalView ?? 0) + 1) % NORMAL_SET.length);
+      this._toast?.(`Candles: ${NORMAL_SET[this._normalView].label}`);
+      return true;
+    }
     this._engine.pushUndoStep({ faint: { prev: this._faint } });   // Shift+X / Ctrl+Z switches it back
     this._setFaint(!this._faint);
     return true;
+  }
+
+  _setCostView(k) {
+    this._costView = k;
+    const v = COST_SET[k];
+    this._candleStyle = v.style; this._faint = v.faint;
+    if (this._curN >= 0) this.reveal(this._curN);
+  }
+
+  /** Shift+click a candle in Wave's self-referenced view: how much a broken
+   *  level must matter — all → strict → middle → all. */
+  cycleSelfLevelAt(x, y) {
+    if (!this._engine || this._curN < 0 || this._candleStyle !== 'wavecb' || !WAVE_SET[this._waveView ?? 0].self) return false;
+    const i = this.barIndexAtX(x);
+    if (i == null || i > this._curN) return false;
+    const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
+    if (yH == null || yL == null || y < yH - 4 || y > yL + 4) return false;
+    this._selfLevel = ((this._selfLevel ?? 0) + 1) % SELF_LEVELS.length;
+    this._toast?.(`Self-referenced: ${SELF_LEVELS[this._selfLevel]}`);
+    if (this._curN >= 0) this.reveal(this._curN);
+    return true;
+  }
+
+  _setWaveView(k) {
+    this._waveView = k;
+    this._faint = WAVE_SET[k].faint;
+    if (this._curN >= 0) this.reveal(this._curN);
+  }
+
+  _setNormalView(k) {
+    this._normalView = k;
+    const v = NORMAL_SET[k];
+    this._candleStyle = v.style; this._faint = v.faint;
+    if (this._curN >= 0) this.reveal(this._curN);
   }
 
   _setFaint(on) {
@@ -3098,18 +3462,25 @@ export class ChartManager {
   }
 
   /** The candle style (CANDLE_STYLES id), set from the indicator menu's Candles ⚙ — remembered. */
-  get candleStyle() { return this._candleStyle; }
+  get candleStyle() { return this._isNormal() ? 'standard' : this._isCost() ? 'tri' : this._candleStyle; }
+  _isNormal() { return NORMAL_SET.some(v => v.style === this._candleStyle); }
+  _isCost() { return COST_SET.some(v => v.style === this._candleStyle); }
   setCandleStyle(id) {
-    if (!CANDLE_STYLE_IDS.includes(id) || id === this._candleStyle) return;
-    this._candleStyle = id;
-    try { localStorage.setItem(CANDLE_STYLE_KEY, id); } catch {}
-    if (this._curN >= 0) this.reveal(this._curN);
+    if (!CANDLE_STYLE_IDS.includes(id) || id === this.candleStyle) return;
+    if (id === 'standard') {   // back to the normal set, on its remembered view
+      const v = NORMAL_SET[this._normalView ?? 0];
+      this._candleStyle = v.style; this._faint = v.faint;
+    } else if (id === 'tri') {   // the Cost basis set, on its current view
+      const v = COST_SET[this._costView ?? 0];
+      this._candleStyle = v.style; this._faint = v.faint;
+    } else { this._candleStyle = id; this._faint = false; if (id === 'wavecb') this._waveView = 0; }
+        if (this._curN >= 0) this.reveal(this._curN);
     window.dispatchEvent(new CustomEvent('candlestylechange', { detail: id }));   // an open indicator menu re-renders
   }
 
   /** Shift+L: the next candle style, with a note on the chart. */
   cycleCandleStyle() {
-    const next = CANDLE_STYLES[(CANDLE_STYLE_IDS.indexOf(this._candleStyle) + 1) % CANDLE_STYLES.length];
+    const next = CANDLE_STYLES[(CANDLE_STYLE_IDS.indexOf(this.candleStyle) + 1) % CANDLE_STYLES.length];
     this.setCandleStyle(next.id);
     this._toast?.(`Candle style: ${next.label}`);
   }
@@ -3128,8 +3499,11 @@ export class ChartManager {
       this._setCandleState(r.candle.mode, r.candle.refIdx, r.candle.endIdx, !!r.candle.sliced);
       return null;
     }
-    if (r?.faint) {                          // a candle click's fading — switch it back
-      this._setFaint(r.faint.prev);
+    if (r?.faint) {                          // a candle click's fading (or normal-set view) — switch it back
+      if (r.faint.cost != null && this._isCost()) this._setCostView(r.faint.cost);
+      else if (r.faint.wave != null && this._candleStyle === 'wavecb') this._setWaveView(r.faint.wave);
+      else if (r.faint.normal != null && this._isNormal()) this._setNormalView(r.faint.normal);
+      else this._setFaint(r.faint.prev);
       return null;
     }
     if (r?.density) {                        // a Alt+H profile — remove it (a redrawn Shift+H pinch: restore it as it was)
