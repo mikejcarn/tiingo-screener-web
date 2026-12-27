@@ -9,9 +9,12 @@
  * side of the '<' profile's purple / orange, applied to aVWAP density).
  *
  * Steps (chart.js toggleZoneMapAtX, the entry's step; press order: 'size'
- *  (clicks: its histogram and its views, below), 'osc', 'tape' (clicks:
- *  direction, then 'persist'), 'confl'):
- *  'osc'      gold-zone oscillation (_oscData, _drawOsc): the size step's
+ *  (clicks: its histogram and its views, below), 'gold', 'pinch', 'tape'
+ *  (clicks: direction, then 'persist'), 'confl'):
+ *  'gold'     the size step's ratio-map gold alone (drawGoldFill): as of
+ *             each candle, the levels where the aVWAPs are heavier than
+ *             average; no blue, no histogram.
+ *  'osc'      (out of the cycle, code kept) gold-zone oscillation (_oscData, _drawOsc): the size step's
  *             gold zone (goldZone: the ratio-gold run around its POC, on
  *             ZM_OSC_LW-wide levels) as of each candle, as a faint band; each
  *             visit to it (price entering and leaving) marked at its end —
@@ -171,17 +174,17 @@ const ATR_N          = 14;
 // chart.js toggleZoneTapeAt): [family (which histogram, levelClass), mode
 // (the map over time, the aVWAPs making today's zones, those over time)].
 const ZM_SIZE_VIEWS = {
-  rmap: ['ratio', 'map'], avwaps: ['ratio', 'now'], avtime: ['ratio', 'time'],
-  map: ['diff', 'map'], davwaps: ['diff', 'now'], davtime: ['diff', 'time'],
-  bmap: ['both', 'map'], bavwaps: ['both', 'now'], bavtime: ['both', 'time'],
+  rmap: ['ratio', 'map'], rgold: ['ratio', 'gold'], avwaps: ['ratio', 'now'], avtime: ['ratio', 'time'],
+  map: ['diff', 'map'], dgold: ['diff', 'gold'], davwaps: ['diff', 'now'], davtime: ['diff', 'time'],
+  bmap: ['both', 'map'], bgold: ['both', 'gold'], bavwaps: ['both', 'now'], bavtime: ['both', 'time'],
 };
 const ZM_SIZE_LEGACY = { ratio: 'rmap', diff: 'map', both: 'bmap' };   // the removed histogram-only views
-const ZM_SIZE_KINDS = ['ratio', 'diff', 'both'], ZM_SIZE_MODES = ['map', 'now', 'time'];
+const ZM_SIZE_KINDS = ['ratio', 'diff', 'both'], ZM_SIZE_MODES = ['map', 'gold', 'now', 'time'];   // 'gold': the map with only its gold (heavier) levels
 
 /** The size step's next view after a click (chart.js toggleZoneTapeAt) on
  * part 'hist' (its histogram: the next family — ratio → difference → both
  * shapes — in the same mode) or anywhere else on it ('span', the map / the
- * aVWAPs: the next mode — map → today's aVWAPs → over time — in the same
+ * aVWAPs: the next mode — map → gold only → today's aVWAPs → over time — in the same
  * family). */
 export function nextSizeView(view, part) {
   const v = ZM_SIZE_VIEWS[view] ? view : ZM_SIZE_LEGACY[view] ?? 'rmap';
@@ -446,6 +449,7 @@ export class ZoneMapPrimitive {
       }
     }
     const lines = {
+      gold: 'The map\'s gold alone — as of each candle, only the levels where the aVWAPs were heavier than average (the older, heavier cost basis); the blue left out.',
       now: 'Its aVWAPs making today\'s zones: on gold levels the heavier-than-average ones, on blue the lighter ones, on pink all of them — each from its candle to now.',
       time: 'Its aVWAPs judged at every candle, as the map is — blue while young or on a light level, gold once heavy on a heavy one, pink on a shared one.',
     };
@@ -466,7 +470,7 @@ export class ZoneMapPrimitive {
     // The both-shapes views wait longer (ZM_TIP_LONG_MS) — they're read by eye first.
     const lvl = D.lw ? `Levels: ${ZM_LEVEL_ATR[D.lw - 1]} ATR wide (Shift+click: ${D.lw < ZM_LEVEL_ATR.length ? `${ZM_LEVEL_ATR[D.lw]} ATR` : 'the fine levels'}).`
       : `Levels: fine (Shift+click: ${ZM_LEVEL_ATR[0]} ATR wide).`;
-    return { text: [head, enc, lvl, here, 'Click here: the next histogram (ratio → difference → pink / gold / blue). Click the map or aVWAPs: the next view (map → today\'s aVWAPs → over time).'].filter(Boolean).join('\n'), ms: kind === 'both' ? ZM_TIP_LONG_MS : null };
+    return { text: [head, enc, lvl, here, 'Click here: the next histogram (ratio → difference → pink / gold / blue). Click the map or aVWAPs: the next view (map → gold only → today\'s aVWAPs → over time).'].filter(Boolean).join('\n'), ms: kind === 'both' ? ZM_TIP_LONG_MS : null };
   }
 
   _draw(target) {
@@ -482,7 +486,8 @@ export class ZoneMapPrimitive {
       else if (Z.step === 'persist') this._drawPersist(target, e, Z);
       else if (Z.step === 'size') this._drawSize(target, e, Z);
       else if (Z.step === 'confl') this._drawConfl(target, e, Z);
-      else if (Z.step === 'osc') this._drawOsc(target, e, Z);
+      else if (Z.step === 'osc') this._drawOsc(target, e, Z);   // (out of the cycle; code kept)
+      else if (Z.step === 'gold') target.useMediaCoordinateSpace(({ context: ctx }) => this.drawGoldFill(ctx, e, Z.a, Z.top));
       else if (Z.step === 'pinch') this._drawPinch(target, e, Z);
     }
   }
@@ -637,7 +642,7 @@ export class ZoneMapPrimitive {
     this._sizeGeos.push({ id: Z.id, a: Z.a, top: Z.top, rows: this._sizeRows(e, Z.a, Z.top) });
     target.useMediaCoordinateSpace(({ context: ctx }) => {
       ctx.save();
-      if (mode === 'map') this._drawSizeMap(ctx, e, Z, kind);
+      if (mode === 'map' || mode === 'gold') this._drawSizeMap(ctx, e, Z, kind, mode === 'gold');
       else if (mode === 'now') this._drawSizeAvwaps(ctx, e, Z, D, kind);
       else this._drawSizeAvwapsOverTime(ctx, e, Z, kind);
       // Today's histogram of the family, beside the current candle.
@@ -861,12 +866,12 @@ export class ZoneMapPrimitive {
    * where size reaches further, blue where count does — stronger the
    * stronger the level in that column; runs of the same quantized tone
    * merged, weak levels left out. */
-  _drawSizeMap(ctx, e, Z, kind) {
+  _drawSizeMap(ctx, e, Z, kind, goldOnly = false) {
     const rows = this._sizeRows(e, Z.a, Z.top), ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
     if (!range) return;
     const yOf = p => this._series.priceToCoordinate(p), half = ts.options().barSpacing / 2;
     const from = Math.max(Z.a, Math.floor(range.from) - 1), to = Math.min(Z.top, Math.ceil(range.to) + 1);
-    const tone = (R, b) => { const c = levelClass(kind, R, b); return c ? `${c.side}|${c.f.toFixed(3)}` : null; };
+    const tone = (R, b) => { const c = levelClass(kind, R, b); return c && (!goldOnly || c.side === 'size') ? `${c.side}|${c.f.toFixed(3)}` : null; };
     for (let i = from; i <= to; i++) {
       const R = rows[i - Z.a], x = ts.logicalToCoordinate(i);
       if (!R || x == null) continue;

@@ -307,7 +307,7 @@ const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Alt+H high / l
 const DENS_REANCHOR_BARS = 2;
 const AVC_STEPS = ['members', 'va', 'ldiv', 'curve', 'tension'];   // ('dual' out of the cycle; its code kept)   // Shift+A presses over its anchor: then removed ('zones' is a click on 'members')
 const ZM_LEVEL_STEPS = 2;   // Shift+D size step: Shift+click level widths (avwap_zones.js ZM_LEVEL_ATR), then back
-const ZM_STEPS  = ['size', 'osc', 'pinch', 'tape', 'confl'];   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
+const ZM_STEPS  = ['size', 'gold', 'pinch', 'tape', 'confl'];   // ('osc' out of the cycle; its code kept)   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
 const KNOT_STEPS = ['knots', 'combo', 'gold'];   // Shift+B (avwap_knots.js): its presses over its anchor, then removed
 // Shift+H presses over a pinch's candle step its volume profile through these
 // (avwap_density.js _pinchVpBar): orange; purple / orange (the '<' profile's
@@ -2912,7 +2912,7 @@ export class ChartManager {
   /** A click on a Shift+D view: the tape purple / orange → direction (teal /
    * red) → zone persistence → purple / orange; size vs count: its histogram
    * steps the family (ratio → difference → both shapes), its map / aVWAPs
-   * the mode (map → today's aVWAPs → over time; avwap_zones.js
+   * the mode (map → gold only → today's aVWAPs → over time; avwap_zones.js
    * nextSizeView). True if hit. */
   /** Shift+D size step: its histogram's hover tooltip at (x, y) —
    * { text, ms (its delay, or null for the default) } — or null. */
