@@ -30,7 +30,10 @@
  *    they make it; no dots) → lines (every linked aVWAP whole, faint, by
  *    its current slope, its links over it, the current bar's deepest
  *    crossings as small faded dots — the criss-crossing as it happens) → (first
- *    press only) the dots over every aVWAP of the fan in grey → dots;
+ *    press only) the dots over every aVWAP of the fan in grey → dots; in
+ *    the cycle, after the dots, the new beginnings (K.view 4: the dots with
+ *    each row's first crossing in neon green / magenta, KNOT_FIRST_*) and,
+ *    after the links, the links' new beginnings (K.view 5: each link's start);
  *  - 'knots' (the first press): every crossing as a dot where it happened,
  *    teal up, red down, bigger and stronger the deeper (full at
  *    KNOT_FULL_DEPTH) — knots show as bright clumps. (The per-candle
@@ -103,6 +106,16 @@ const KNOT_GREY_MAX   = 150;
 // and wider the more depth it gathered (full at KNOT_SEG_FULL).
 const KNOT_SEG_MIN    = 6;
 const KNOT_SEG_GAP    = 3;
+// The new-beginnings click view (K.view 4): the dots, with the first
+// crossing of each row (a line's run of deep crossings, as the links draw
+// it) colored neon green (up) / magenta (down) instead of teal / red — same
+// dot — so where a line starts taking part shows from its first print.
+// K.view 5 does the same for the links alone: each link's first stretch.
+// Only earlier bars are read.
+const KNOT_FIRST_UP = '57,255,20';   // neon green
+const KNOT_FIRST_DN = '255,0,200';   // magenta
+const KNOT_FIRST_LINK_ALPHA = 0.75;  // a link's start, over the faint link
+const KNOT_FIRST_LINK_W = 1.5;
 const KNOT_SEG_FULL   = 60;
 const KNOT_SEG_ALPHA  = [0.05, 0.3];    // the links (both line views)
 const KNOT_SEG_W      = [0.75, 1.5];
@@ -232,14 +245,16 @@ export class KnotPrimitive {
     const k = `${C.a}|${top}|${C.xs.length}`;
     if (C.segKey === k) return C.segs;
     const open = new Map(), segs = [];
+    C.firsts = new Set();   // the crossings that open a row
+    let X;
     const add = (c, x, w, up) => {
       let r = open.get(c);
       if (r && x - r.x1 > KNOT_SEG_GAP) { segs.push(r); r = null; }
-      if (!r) { r = { c, x0: x, x1: x, up: 0, dn: 0 }; open.set(c, r); }
+      if (!r) { r = { c, x0: x, x1: x, up: 0, dn: 0, firstUp: up }; open.set(c, r); C.firsts.add(X); }
       r.x1 = x;
       if (up) r.up += w; else r.dn += w;
     };
-    for (const X of C.xs) {
+    for (X of C.xs) {
       if (X.x > top) break;
       if (X.w < KNOT_SEG_MIN) continue;
       add(X.o, X.x, X.w, X.up); add(X.y, X.x, X.w, X.up);
@@ -361,7 +376,20 @@ export class KnotPrimitive {
             return `rgba(${a == null || b == null || b >= a ? KNOT_UP_RGB : KNOT_DN_RGB},${KNOT_LIVE_ALPHA})`; },
         });
       }
-      for (const r of V === 1 || V === 2 ? this._segments(C, K.top) : []) {
+      // The links' new beginnings (K.view 5): each link's start — its row's
+      // first crossing to the next bar — in neon green / magenta over it.
+      const firstStretch = r => {
+        if (V !== 5) return;
+        const x1 = Math.min(r.x1, Math.floor(r.x0) + 1);
+        const p0x = xAt(r.x0), p0y = lineY(r.c, r.x0), p1x = xAt(x1), p1y = lineY(r.c, x1);
+        if (p0x == null || p0y == null || p1x == null || p1y == null) return;
+        ctx.save();
+        ctx.strokeStyle = `rgba(${r.firstUp ? KNOT_FIRST_UP : KNOT_FIRST_DN},${KNOT_FIRST_LINK_ALPHA})`;
+        ctx.lineWidth = Math.max(ctx.lineWidth, KNOT_FIRST_LINK_W);
+        ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(x1 > r.x0 ? p1x : p0x + 0.01, p1y); ctx.stroke();
+        ctx.restore();
+      };
+      for (const r of V === 1 || V === 2 || V === 5 ? this._segments(C, K.top) : []) {
         if (r.x1 < from - 1 || r.x0 > to + 1) continue;
         const f = Math.min(1, (r.up + r.dn) / KNOT_SEG_FULL);
         if (angled) {   // the gold step: each piece of the link by its angle
@@ -369,6 +397,7 @@ export class KnotPrimitive {
           for (let j = Math.floor(r.x0) + 1; j < r.x1; j++) pts.push(j);
           if (r.x1 > r.x0) pts.push(r.x1);
           if (pts.length > 1) strokeAngled(r.c, pts, (KNOT_SEG_ALPHA[0] + (KNOT_SEG_ALPHA[1] - KNOT_SEG_ALPHA[0]) * f) / KNOT_ANG_K[1], KNOT_SEG_W[0] + (KNOT_SEG_W[1] - KNOT_SEG_W[0]) * f);
+          firstStretch(r);
           continue;
         }
         const up = K.step === 'combo' ? (r.slopeUp ??= slopeUp(r)) : r.up >= r.dn;
@@ -386,10 +415,12 @@ export class KnotPrimitive {
         }
         if (pts.length === 1 && started) { const px = xAt(r.x0), py = lineY(r.c, r.x0); ctx.lineTo(px + 0.01, py); }
         ctx.stroke();
+        firstStretch(r);
       }
       // The crossings, shallowest first so the deep ones sit on top.
       const shown = C.xs.filter(c => c.x >= from - 1 && c.x <= to && c.x <= K.top).sort((p, q) => p.w - q.w);
       const dots = [];   // drawn positions, for the click
+      const firsts = (this._segments(C, K.top), C.firsts);
       // The lines view's live dots: the current bar's deepest crossings.
       const live = new Set(V === 2 ? C.xs.filter(c => c.x > K.top - 1 && c.x <= K.top && c.w >= KNOT_SEG_MIN)
         .sort((p, q) => q.w - p.w).slice(0, KNOT_LIVE_N) : []);
@@ -398,8 +429,8 @@ export class KnotPrimitive {
         if (x == null || y == null) continue;
         const px = x2 != null ? x + (x2 - x) * (c.x - Math.floor(c.x)) : x;
         const f = strength(c.w), s = KNOT_DOT[0] + (KNOT_DOT[1] - KNOT_DOT[0]) * f;
-        if (V === 0 || V === 3) {
-          ctx.fillStyle = `rgba(${rgb(c.up)},${(KNOT_ALPHA[0] + (KNOT_ALPHA[1] - KNOT_ALPHA[0]) * f).toFixed(3)})`;
+        if (V === 0 || V === 3 || V === 4) {
+          ctx.fillStyle = `rgba(${V === 4 && firsts.has(c) ? (c.up ? KNOT_FIRST_UP : KNOT_FIRST_DN) : rgb(c.up)},${(KNOT_ALPHA[0] + (KNOT_ALPHA[1] - KNOT_ALPHA[0]) * f).toFixed(3)})`;
           ctx.fillRect(px - s / 2, y - s / 2, s, s);
         } else if (V === 2 && live.has(c)) {
           ctx.fillStyle = `rgba(${rgb(c.up)},${KNOT_LIVE_DOT_ALPHA})`;

@@ -635,12 +635,11 @@ function _wireControls() {
     if (e.shiftKey && chart.widenPinchZoneAt(cx, cy)) return;        // Shift+H pinch: density POC zones wider, their aVWAPs drawn (3 steps → back)
     if (e.shiftKey && chart.widenZoneLevelsAt(cx, cy)) return;       // Shift+D size step: wider density levels (0.25 → 0.5 ATR → back)
     if (!e.shiftKey && chart.toggleZoneTapeAt(cx, cy)) return;       // Shift+D tape: purple / orange ↔ teal / red
-    if (!e.shiftKey && chart.toggleKnotGreyAt(cx, cy)) return;       // Shift+B: a crossing — dots → links → lines (→ grey aVWAPs, first step) → dots
+    if (!e.shiftKey && chart.toggleKnotGreyAt(cx, cy)) return;       // Shift+B: a crossing — dots → new beginnings → links → links' new beginnings → lines (→ grey aVWAPs, first step) → dots
     if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
     if (!e.shiftKey && chart.clickVpsplitAt(cx, cy)) return;   // Shift+K HVN / LVN split: a candle in its span — ↔ relative volume
     if (!e.shiftKey && chart.clickTriAt(cx, cy)) return;       // the Triangles candle style: (one view now — falls through to fading)
     if (!e.shiftKey && chart.clickRibbonAt(cx, cy)) return;    // the Ribbon candle style: lines → stems → pins → plain → color
-    if (e.shiftKey && chart.cycleSelfLevelAt(cx, cy)) return;       // Wave's self-referenced view: all → strict → middle
     if (chart.toggleProfileAt(cx, cy, e.shiftKey) || e.shiftKey) return;
     if (chart.toggleFanSrAt(cx, cy)) return;
     chart.toggleFaintAt(cx, cy);   // last: a plain click on a candle — Standard: its next view (plain / faded / equivolume / new territory); else fades / restores the candles

@@ -538,12 +538,8 @@ const WAVE_SET = [
   { lines: false, faint: true,  label: 'curves, faded' },
   { lines: true,  faint: false, label: 'tape — a simulated lower-timeframe path: open → nearer extreme → cost basis (a pause there) → other extreme → close' },
   { lines: true,  faint: true,  label: 'tape, faded' },
-  { lines: true,  faint: false, read: true, label: 'tape, read — solid where the body accepted it, thin and dashed through the wicks (rejected); each pause linked to the next (cost-basis stairs)' },
-  { lines: true,  faint: true,  read: true, label: 'tape, read, faded' },
-  { lines: true,  faint: false, cb: true, label: 'tape vs cost basis — grey tape, orange cost-basis stairs, a teal / red stem from each day\'s cost basis to its close, ▲ / ▼ where price and cost basis diverge' },
+  { lines: true,  faint: false, cb: true, label: 'tape vs cost basis — grey tape, orange cost-basis stairs, a teal / red stem from each day\'s cost basis to its close' },
   { lines: true,  faint: true,  cb: true, label: 'tape vs cost basis, faded' },
-  { lines: true,  faint: false, cb: true, self: true, label: 'tape vs cost basis, self-referenced — ▲ / ▼ against the low / high each close breaks (no window), sized by how far back it reaches, linked to it' },
-  { lines: true,  faint: true,  cb: true, self: true, label: 'tape vs cost basis, self-referenced, faded' },
 ];
 // Wave's tape views: each bar a path of straight legs across its slot —
 // open → the extreme nearer the open → the cost basis, (H + L + C) / 3,
@@ -554,45 +550,19 @@ const WAVE_SET = [
 const WAVEL_DWELL    = [0.12, 0.42];  // the pause: this share of the slot, quiet → heavy (2× the 50-bar average)
 const WAVEL_W_PX     = [1.2, 2];      // the legs' width…
 const WAVEL_DWELL_PX = [1.6, 4];      // …and the pause's, quiet → heavy
-// The read views: the path through the wicks (prices beyond the body —
-// probed and rejected) thin and dashed; the stairs joining each day's pause to
-// the next, in volume orange.
-const WAVEL_REJ_W     = 0.9;          // the rejected (wick) stretches' width
-const WAVEL_REJ_ALPHA = 0.55;         // …and strength
-const WAVEL_REJ_DASH  = [2, 2];
-const WAVEL_STAIR_W     = 1;
-const WAVEL_STAIR_ALPHA = 0.55;       // (× WAVEL_STAIR_FAINT when faded)
 const WAVEL_STAIR_FAINT = 0.5;
 // The 'vs cost basis' views: the tape in grey behind; the stairs heavier, as
 // the reference line; a stem from each day's cost basis to its close (teal
-// above it, red below — where price closed against the day's value); and a
-// divergence mark where the close makes a new WAVEL_DIV_N-bar low (high)
-// while the cost basis holds above (below) where it was at the window's
-// lowest (highest) close — price pressing one way, value not following.
+// above it, red below — where price closed against the day's value).
 const WAVEL_CB_TAPE_ALPHA = 0.35;     // the grey tape's strength
-const WAVEL_CB_STAIR_W    = 2;
+const WAVEL_CB_STAIR_W    = 1.5;
+const WAVEL_CB_STAIR_DASH = [1, 3];     // the joins between days: dotted…
+const WAVEL_CB_STAIR_JOIN_W = 1;
+const WAVEL_CB_STAIR_JOIN_ALPHA = 0.5;  // …and fainter; each day's level stays solid
 const WAVEL_CB_STAIR_ALPHA = 0.95;
 const WAVEL_CB_STEM_W     = 2;
 const WAVEL_CB_STEM_ALPHA = 0.85;
-const WAVEL_DIV_N         = 10;        // the window for a new low / high (bars before this one)
-const WAVEL_DIV_MIN       = 0.1;       // the cost basis must hold by at least this share of the day's range
-const WAVEL_DIV_R         = 3.5;       // the ▲ / ▼'s half-width (px)
-const WAVEL_DIV_GAP       = 6;         // its gap below the low / above the high (px)
 const C_TAPE_GREY = 'rgb(150,150,150)';
-// The self-referenced divergences (no window, no margin): a close's reach is
-// the span back to the last close beyond it; the level it breaks is the
-// extreme close inside that span, which must itself have been the extreme
-// for at least as long as it has stood before today;
-// the mark fires when the day's cost basis holds on the far side of that
-// level's own cost basis (like for like). Its size grows with log2(reach).
-const WAVEL_SELF_R    = [2.5, 8];     // the mark's half-width range (px)
-const WAVEL_SELF_K    = 1.1;          // px per doubling of the reach
-const WAVEL_SELF_LINK_ALPHA = 0.6;
-const WAVEL_SELF_DASH = [3, 3];
-const WAVEL_SELF_HOLLOW_W = 1;
-const WAVEL_SELF_HOLLOW_FILL = 0.2;   // its inside
-const WAVEL_SELF_HOLLOW_MIN = 4;      // and never smaller than this, so the opening shows   // a self-referenced mark heavier in volume than its level's day: outlined
-const SELF_LEVELS = ['all', 'strict', 'middle'];   // Shift+click steps them; opens on 'all'
 // 'ribbon2': every series smoothed (monotone cubic through the bar centres,
 // RIB2_SAMPLES points per bar gap); the range as RIB2_GLOW_LAYERS rings from
 // the cost basis out to the high / low, ring g of N at RIB2_GLOW_ALPHA · g / N
@@ -734,7 +704,7 @@ class CandleStylePrimitive {
       return;
     }
     if (cm._candleStyle === 'wavecb' && WAVE_SET[cm._waveView ?? 0].lines) {   // its tape views: the simulated lower-timeframe path
-      this._drawWaveLines(target, bars, from, to, ts, series, spacing, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; }, WAVE_SET[cm._waveView ?? 0].read ? 'read' : WAVE_SET[cm._waveView ?? 0].self ? 'cbself' : WAVE_SET[cm._waveView ?? 0].cb ? 'cb' : 'plain');
+      this._drawWaveLines(target, bars, from, to, ts, series, spacing, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; }, WAVE_SET[cm._waveView ?? 0].cb ? 'cb' : 'plain');
       return;
     }
     if (cm._candleStyle === 'wave' || cm._candleStyle === 'wavecb') {
@@ -1640,11 +1610,11 @@ CandleStylePrimitive.prototype._drawWave = function (target, bars, from, to, ts,
  * the other extreme → the close — the legs' widths in the slot by their
  * travel; in the bar's colors. */
 CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to, ts, series, spacing, volR, mode = 'plain') {
-  const read = mode === 'read', vsCb = mode === 'cb' || mode === 'cbself', selfRef = mode === 'cbself';
+  const vsCb = mode === 'cb';
   const faint = !!this._cm?._faint;
   target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const pauses = [];   // the read views' stairs: each bar's pause { i, x0, x1, y }
+    const pauses = [];   // the cost-basis views' pauses: { i, x0, x1, y, … }
     for (let i = from; i <= to; i++) {
       const b = bars[i];
       if (b?.open == null) continue;
@@ -1684,27 +1654,10 @@ CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to
         ctx.globalAlpha = WAVEL_CB_TAPE_ALPHA * (faint ? 0.6 : 1);
         ctx.lineWidth = legW; path(); ctx.stroke();
         pauses.push({ i, x0: d0, x1: d1, y: yT, cb: (b.high + b.low + b.close) / 3, yC, xC: xx, yH, yL });
-      } else if (!read) {
-        ctx.save();
-        ctx.beginPath(); ctx.rect(xl, 0, spacing, mediaSize.height); ctx.clip();
-        ctx.lineWidth = legW; path(); ctx.stroke();
       } else {
-        // The body's band [open, close] is what the day kept: the path solid
-        // there; beyond it (the wicks — probed, then given back) thin and dashed.
-        const bTop = Math.min(yO, yC) - 0.5, bBot = Math.max(yO, yC) + 0.5;
-        ctx.save();
-        ctx.beginPath(); ctx.rect(xl, bTop, spacing, bBot - bTop); ctx.clip();
-        ctx.lineWidth = legW; path(); ctx.stroke();
-        ctx.restore();
-        ctx.save();
-        ctx.beginPath(); ctx.rect(xl, 0, spacing, bTop); ctx.rect(xl, bBot, spacing, mediaSize.height - bBot); ctx.clip();
-        ctx.globalAlpha = WAVEL_REJ_ALPHA; ctx.lineWidth = WAVEL_REJ_W; ctx.setLineDash(WAVEL_REJ_DASH);
-        path(); ctx.stroke();
-        ctx.setLineDash([]); ctx.globalAlpha = 1;
-        ctx.restore();
         ctx.save();
         ctx.beginPath(); ctx.rect(xl, 0, spacing, mediaSize.height); ctx.clip();
-        pauses.push({ i, x0: d0, x1: d1, y: yT, cb: (b.high + b.low + b.close) / 3 });
+        ctx.lineWidth = legW; path(); ctx.stroke();
       }
       // the pause at the cost basis, heavier by the day's volume
       ctx.lineWidth = WAVEL_DWELL_PX[0] + (WAVEL_DWELL_PX[1] - WAVEL_DWELL_PX[0]) * g;
@@ -1728,124 +1681,19 @@ CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to
       // The stairs, heavier: the reference line the price action is read against.
       ctx.lineWidth = WAVEL_CB_STAIR_W; ctx.globalAlpha = WAVEL_CB_STAIR_ALPHA * fa;
       ctx.strokeStyle = `rgb(${RGB_VOLUME})`;
+      // The day-to-day joins dotted and fainter; each day's own level solid.
       ctx.beginPath();
       pauses.forEach((p, k) => {
-        if (k && p.i === pauses[k - 1].i + 1) ctx.lineTo(p.x0, p.y); else ctx.moveTo(p.x0, p.y);
-        ctx.lineTo(p.x1, p.y);
+        const q = pauses[k - 1];
+        if (k && p.i === q.i + 1) { ctx.moveTo(q.x1, q.y); ctx.lineTo(p.x0, p.y); }
       });
+      ctx.save();
+      ctx.lineWidth = WAVEL_CB_STAIR_JOIN_W; ctx.globalAlpha = WAVEL_CB_STAIR_JOIN_ALPHA * fa;
+      ctx.setLineDash(WAVEL_CB_STAIR_DASH); ctx.stroke(); ctx.setLineDash([]);
+      ctx.restore();
+      ctx.beginPath();
+      for (const p of pauses) { ctx.moveTo(p.x0, p.y); ctx.lineTo(p.x1, p.y); }
       ctx.stroke();
-      // Divergences, as of each bar (only bars up to it): a new N-bar low close
-      // with the cost basis held above its level at the window's lowest close
-      // (▲, teal, under the low) — or the mirror at highs (▼, red, over the high).
-      const cbOf = j => (bars[j].high + bars[j].low + bars[j].close) / 3;
-      ctx.globalAlpha = fa;
-      if (selfRef) {
-        const tri = (xm, y, r, dir, col, hollow = false) => {   // dir 1: ▲ (tip up, below y); -1: ▼
-          ctx.beginPath(); ctx.moveTo(xm, y); ctx.lineTo(xm + r, y + dir * r * 1.6); ctx.lineTo(xm - r, y + dir * r * 1.6); ctx.closePath();
-          if (hollow) {   // a faint fill inside a thin outline: reads as open even when small
-            ctx.save(); ctx.globalAlpha *= WAVEL_SELF_HOLLOW_FILL; ctx.fillStyle = col; ctx.fill(); ctx.restore();
-            ctx.strokeStyle = col; ctx.lineWidth = WAVEL_SELF_HOLLOW_W; ctx.lineJoin = 'round'; ctx.stroke();
-          } else { ctx.fillStyle = col; ctx.fill(); }
-        };
-        const sizeOf = reach => Math.max(WAVEL_SELF_R[0], Math.min(WAVEL_SELF_R[1], WAVEL_SELF_R[0] + WAVEL_SELF_K * Math.log2(Math.max(1, reach))));
-        // side 1: lows (▲); -1: highs (▼). Only bars up to i are read.
-        const level = [2, 0, 1][this._cm?._selfLevel ?? 0];   // SELF_LEVELS order → the test's 0 strict / 1 middle / 2 all
-        const test = (i, side) => {
-          const c = bars[i].close, beyond = v => side > 0 ? v < c : v > c;
-          let k = i - 1, jx = -1;
-          for (; k >= 0; k--) {
-            const v = bars[k]?.close;
-            if (v == null) break;
-            if (beyond(v)) break;   // the last close beyond today's: the reach ends there
-            if (jx < 0 || (side > 0 ? v < bars[jx].close : v > bars[jx].close)) jx = k;   // the extreme close inside the span
-          }
-          if (jx < 0 || jx === i - 1) return null;   // no level, or no retest (price never left it)
-          const lv = bars[jx].close;
-          if (lv === c) return null;                  // a tie, not a break
-          // how much the level must matter (Shift+click steps it; each a ratio
-          // of the chart's own spans, no fixed numbers):
-          //   strict — it was the extreme close for at least as long as it
-          //            has stood before today (its reach back ≥ bars to today);
-          //   middle — for at least as long as price took to swing away from
-          //            it (its reach back ≥ bars from it to the swing's far end);
-          //   all    — any level that was retested.
-          if (level < 2) {
-            let r = jx - 1;
-            for (; r >= 0; r--) { const v = bars[r]?.close; if (v == null || (side > 0 ? v < lv : v > lv)) break; }
-            let need = i - jx;
-            if (level === 1) {
-              let mx = jx + 1;
-              for (let m = jx + 2; m < i; m++) if (side > 0 ? bars[m].close > bars[mx].close : bars[m].close < bars[mx].close) mx = m;
-              need = mx - jx;
-            }
-            if (jx - r < need) return null;
-          }
-          const cb = cbOf(i);
-          const cbL = cbOf(jx);   // like for like: today's value against the broken level's own value
-          if (side > 0 ? !(cb > cbL) : !(cb < cbL)) return null;
-          return { jx, reach: i - k };
-        };
-        for (const p of pauses) {
-          const i = p.i, xm = (p.x0 + p.x1) / 2;
-          for (const side of [1, -1]) {
-            const d = test(i, side);
-            if (!d) continue;
-            const col = side > 0 ? C_UP : C_DOWN, r = sizeOf(d.reach);
-            // the link: from the broken level (its close) to today's close
-            const xj = ts.logicalToCoordinate(d.jx), yj = series.priceToCoordinate(bars[d.jx].close);
-            if (xj != null && yj != null) {
-              ctx.save();
-              ctx.globalAlpha = WAVEL_SELF_LINK_ALPHA * fa; ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash(WAVEL_SELF_DASH);
-              ctx.beginPath(); ctx.moveTo(xj, yj); ctx.lineTo(xm, p.yC); ctx.stroke();
-              ctx.restore();
-            }
-            // volume, against the broken level's own day: lighter → solid (the
-            // push has dried up: exhaustion); heavier → hollow (it was met and
-            // held: absorption)
-            const vAt = k => +(this._cm?._bars?.[k]?.Volume ?? this._cm?._bars?.[k]?.volume ?? 0) || 0;
-            const lighter = !(vAt(i) > vAt(d.jx));
-            const rr = lighter ? r : Math.max(r, WAVEL_SELF_HOLLOW_MIN);
-            if (side > 0) tri(xm, p.yL + WAVEL_DIV_GAP, rr, 1, col, !lighter);
-            else tri(xm, p.yH - WAVEL_DIV_GAP, rr, -1, col, !lighter);
-          }
-        }
-      }
-      for (const p of (selfRef ? [] : pauses)) {
-        const i = p.i, b = bars[i];
-        if (i < WAVEL_DIV_N) continue;
-        let jLo = -1, jHi = -1;
-        for (let j = i - WAVEL_DIV_N; j < i; j++) {
-          if (bars[j]?.close == null) { jLo = jHi = -1; break; }
-          if (jLo < 0 || bars[j].close < bars[jLo].close) jLo = j;
-          if (jHi < 0 || bars[j].close > bars[jHi].close) jHi = j;
-        }
-        if (jLo < 0) continue;
-        const hold = WAVEL_DIV_MIN * (b.high - b.low);
-        const xm = (p.x0 + p.x1) / 2, r = WAVEL_DIV_R;
-        if (b.close < bars[jLo].close && cbOf(i) > cbOf(jLo) + hold) {   // bullish: price lower, value not
-          const y = p.yL + WAVEL_DIV_GAP;
-          ctx.fillStyle = C_UP;
-          ctx.beginPath(); ctx.moveTo(xm, y); ctx.lineTo(xm + r, y + r * 1.6); ctx.lineTo(xm - r, y + r * 1.6); ctx.closePath(); ctx.fill();
-        }
-        if (b.close > bars[jHi].close && cbOf(i) < cbOf(jHi) - hold) {   // bearish: price higher, value not
-          const y = p.yH - WAVEL_DIV_GAP;
-          ctx.fillStyle = C_DOWN;
-          ctx.beginPath(); ctx.moveTo(xm, y); ctx.lineTo(xm + r, y - r * 1.6); ctx.lineTo(xm - r, y - r * 1.6); ctx.closePath(); ctx.fill();
-        }
-      }
-      ctx.globalAlpha = 1;
-    }
-    // The cost-basis stairs: each pause's end joined to the next bar's pause
-    // start — a stepped trail of where each day's trading centred.
-    if (read) {
-      ctx.lineWidth = WAVEL_STAIR_W; ctx.setLineDash([]);
-      ctx.globalAlpha = WAVEL_STAIR_ALPHA * (this._cm?._faint ? WAVEL_STAIR_FAINT : 1);
-      for (let k = 1; k < pauses.length; k++) {
-        const a = pauses[k - 1], c = pauses[k];
-        if (c.i !== a.i + 1 || c.cb === a.cb) continue;
-        ctx.strokeStyle = `rgb(${RGB_VOLUME})`;
-        ctx.beginPath(); ctx.moveTo(a.x1, a.y); ctx.lineTo(c.x0, c.y); ctx.stroke();
-      }
       ctx.globalAlpha = 1;
     }
   });
@@ -3141,13 +2989,14 @@ export class ChartManager {
   toggleKnotAtX(x) { this._toggleAnchoredAtX('knot', KNOT_STEPS, x); }
 
   /** Click at chart-local (x, y) on a Shift+B entry's crossings: its click
-   * view (avwap_knots.js K.view) — dots → links → lines → (not the combo
-   * step) grey aVWAPs → dots. True if hit. */
+   * view (avwap_knots.js K.view) — dots → new beginnings → links → links' new
+   * beginnings → lines → (not the combo step) grey aVWAPs → dots. True if hit. */
   toggleKnotGreyAt(x, y) {
     const id = this._knotPrim?.hitTest(x, y);
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.knot) : null;
     if (!d) return false;
-    d.knotView = ((d.knotView | 0) + 1) % (d.step === 'combo' ? 3 : 4);
+    const seq = d.step === 'combo' ? [0, 4, 1, 5, 2] : [0, 4, 1, 5, 2, 3];   // dots, new beginnings, links, links' new beginnings, lines, (grey)
+    d.knotView = seq[(seq.indexOf(d.knotView | 0) + 1) % seq.length];
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
   }
@@ -3427,20 +3276,6 @@ export class ChartManager {
     const v = COST_SET[k];
     this._candleStyle = v.style; this._faint = v.faint;
     if (this._curN >= 0) this.reveal(this._curN);
-  }
-
-  /** Shift+click a candle in Wave's self-referenced view: how much a broken
-   *  level must matter — all → strict → middle → all. */
-  cycleSelfLevelAt(x, y) {
-    if (!this._engine || this._curN < 0 || this._candleStyle !== 'wavecb' || !WAVE_SET[this._waveView ?? 0].self) return false;
-    const i = this.barIndexAtX(x);
-    if (i == null || i > this._curN) return false;
-    const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
-    if (yH == null || yL == null || y < yH - 4 || y > yL + 4) return false;
-    this._selfLevel = ((this._selfLevel ?? 0) + 1) % SELF_LEVELS.length;
-    this._toast?.(`Self-referenced: ${SELF_LEVELS[this._selfLevel]}`);
-    if (this._curN >= 0) this.reveal(this._curN);
-    return true;
   }
 
   _setWaveView(k) {
