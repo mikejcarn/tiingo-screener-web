@@ -2304,7 +2304,7 @@ export class ChartManager {
       if (d.zmap) {
         // Shift+D zone maps (avwap_zones.js): from its anchor to this bar, or to its window's end.
         if (d.a <= n) this._zoneMapList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step === 'tape' && d.tapeView === 'persist' ? 'persist' : d.step,
-          dirTape: d.tapeView === 'dir', sizeView: d.sizeView, levelW: d.levelW, conflView: d.conflView, ichi: (d.oscIchi | 0) % 4, pinchView: d.pinchView,
+          dirTape: d.tapeView === 'dir', sizeView: d.sizeView, levelW: d.levelW, conflView: d.conflView, ichi: (d.oscIchi | 0) % 4, pinchView: d.pinchView, goldView: d.goldView,
           side: d.step === 'pinch' ? this._pinchSideAt(d.a, null, this._pinchTop(d, n)) : undefined });   // pinch step: which end the anchor is, as of its top   // tape clicks: purple / orange → direction → persistence
         continue;
       }
@@ -2933,7 +2933,8 @@ export class ChartManager {
   toggleZoneTapeAt(x, y) {
     const hit = this._zoneMapPrim?.hitPart(x, y), id = hit?.id;
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.zmap) : null;
-    if (!d || (d.step !== 'tape' && d.step !== 'size' && d.step !== 'confl' && d.step !== 'osc' && d.step !== 'pinch')) return false;
+    if (!d || (d.step !== 'tape' && d.step !== 'size' && d.step !== 'confl' && d.step !== 'osc' && d.step !== 'pinch' && d.step !== 'gold')) return false;
+    if (d.step === 'gold') { d.goldView = d.goldView === 'flat' ? null : 'flat'; if (this._curN >= 0) this.reveal(this._curN); return true; }   // the gold map ↔ its flat background band
     if (d.step === 'pinch') { d.pinchView = { null: 'amber', amber: 'band', band: 'orange', orange: null }[d.pinchView ?? null]; if (this._curN >= 0) this.reveal(this._curN); return true; }   // tinted clouds → amber bands → bands by angle → orange detail
     if (d.step === 'osc') { d.oscIchi = ((d.oscIchi | 0) + 1) % 4; if (this._curN >= 0) this.reveal(this._curN); return true; }   // off → Ichimoku cloud → cost-basis Ichimoku → both
     if (d.step === 'confl') d.conflView = { base: 'ldiv', ldiv: 'lvn', lvn: null }[d.conflView ?? 'base'];
@@ -2964,7 +2965,7 @@ export class ChartManager {
     } else if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a: i, step: steps[0] });
-      delete live.end; delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView; delete live.pinchView;   // a fresh start: no window, no click view
+      delete live.end; delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView; delete live.pinchView; delete live.goldView;   // a fresh start: no window, no click view
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a: i, [flag]: true, step: steps[0] });
@@ -3074,7 +3075,7 @@ export class ChartManager {
     if (live) {
       this._engine?.pushUndoStep({ density: { id: live.id, prev: { ...live } } });
       Object.assign(live, { a, end, step: steps[0] });
-      delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView; delete live.pinchView;
+      delete live.allLines; delete live.tapeView; delete live.sizeView; delete live.levelW; delete live.conflView; delete live.oscIchi; delete live.knotView; delete live.pinchView; delete live.goldView;
     } else {
       const id = this._densSeq = (this._densSeq ?? 0) + 1;
       list.push({ id, a, end, [flag]: true, step: steps[0] });

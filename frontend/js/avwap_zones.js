@@ -13,7 +13,9 @@
  *  (clicks: direction, then 'persist'), 'confl'):
  *  'gold'     the size step's ratio-map gold alone (drawGoldFill): as of
  *             each candle, the levels where the aVWAPs are heavier than
- *             average; no blue, no histogram.
+ *             average; no blue, no histogram. A click on it: the flat
+ *             version (Z.goldView 'flat'), the gold zone as one smooth, even,
+ *             faint band for a background; again, back.
  *  'osc'      (out of the cycle, code kept) gold-zone oscillation (_oscData, _drawOsc): the size step's
  *             gold zone (goldZone: the ratio-gold run around its POC, on
  *             ZM_OSC_LW-wide levels) as of each candle, as a faint band; each
@@ -150,6 +152,7 @@ const ZM_LABEL       = 'rgba(220,220,220,0.85)';
 // family's gold POC on levels of the size step's ZM_LEVEL_ATR[ZM_OSC_LW - 1] ATR width…
 const ZM_OSC_LW       = 1;
 const ZM_OSC_WIN      = 60;            // …its numbers over the last this many candles…
+const ZM_GOLD_FLAT_ALPHA = 0.14;       // the gold step's flat (background) band: one even fill
 const ZM_OSC_BAND_ALPHA = 0.2;         // …the zone drawn as a faint gold band…
 const ZM_OSC_EXC      = 'rgba(236,232,222,0.5)';   // …each leg's furthest point a dotted off-white line…
 const ZM_OSC_EXC_MIN  = 0.25;          // …from this many ATR away…
@@ -487,7 +490,7 @@ export class ZoneMapPrimitive {
       else if (Z.step === 'size') this._drawSize(target, e, Z);
       else if (Z.step === 'confl') this._drawConfl(target, e, Z);
       else if (Z.step === 'osc') this._drawOsc(target, e, Z);   // (out of the cycle; code kept)
-      else if (Z.step === 'gold') target.useMediaCoordinateSpace(({ context: ctx }) => this.drawGoldFill(ctx, e, Z.a, Z.top));
+      else if (Z.step === 'gold') this._drawGold(target, e, Z);
       else if (Z.step === 'pinch') this._drawPinch(target, e, Z);
     }
   }
@@ -1212,6 +1215,42 @@ export class ZoneMapPrimitive {
         ctx.globalAlpha = 1;
       }
       for (const c of [Z.a, partner]) if (c < Z.top) strokeAngledAvwap(ctx, this._chart, this._series, e, c, from, to, ZM_PINCH_BASE_ALPHA, ZM_PINCH_BASE_W);
+      ctx.restore();
+    });
+  }
+
+  /** The gold step: the ratio map's gold alone (drawGoldFill), or — a click
+   * (Z.goldView 'flat') — the flat version for a background: the gold zone
+   * (the run of gold levels around the most gold one, as of each candle, as
+   * _oscData finds it) as one smooth, even, faint band with no levels and no
+   * columns, so other indicators read over it. */
+  _drawGold(target, e, Z) {
+    const ts = this._chart.timeScale(), range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    this._pinchGeos.push({ id: Z.id, fans: [{ a: Z.a, top: Z.top, rows: this._sizeRows(e, Z.a, Z.top) }] });
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      if (Z.goldView !== 'flat') { this.drawGoldFill(ctx, e, Z.a, Z.top); return; }
+      const O = this._oscData(e, { id: `${Z.id}|gold`, a: Z.a, top: Z.top });
+      const from = Math.max(Z.a, Math.floor(range.from) - 1), to = Math.min(Z.top, Math.ceil(range.to) + 1);
+      const runs = [];
+      let run = null;
+      for (let t = from; t <= to; t++) {
+        const z = O.zones[t - Z.a], x = ts.logicalToCoordinate(t);
+        const ya = z && x != null ? this._series.priceToCoordinate(z.hi) : null, yb = z && x != null ? this._series.priceToCoordinate(z.lo) : null;
+        if (ya == null || yb == null) { run = null; continue; }
+        if (!run) runs.push(run = []);
+        run.push([x, ya, yb]);
+      }
+      ctx.save();
+      ctx.fillStyle = `rgba(${ZM_SIZE_RGB},${ZM_GOLD_FLAT_ALPHA})`;
+      for (const r of runs) {
+        if (r.length < 2) continue;
+        ctx.beginPath();
+        ctx.moveTo(r[0][0], r[0][1]);
+        for (const [x, ya] of r) ctx.lineTo(x, ya);
+        for (let k = r.length - 1; k >= 0; k--) ctx.lineTo(r[k][0], r[k][2]);
+        ctx.closePath(); ctx.fill();
+      }
       ctx.restore();
     });
   }
