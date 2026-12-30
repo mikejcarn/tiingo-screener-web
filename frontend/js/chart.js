@@ -2457,7 +2457,7 @@ export class ChartManager {
     for (const d of this._densities ?? []) {
       if (d.knot) {
         // Shift+B aVWAP knots (avwap_knots.js): from its anchor to this bar, or to its window's end.
-        if (d.a <= n) this._knotList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step, view: d.knotView ?? 6 });   // opens on the minimal view
+        if (d.a <= n) this._knotList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step, view: d.knotView ?? 14 });   // opens on the teal / red half circles
         continue;
       }
       if (d.zmap) {
@@ -3149,14 +3149,14 @@ export class ChartManager {
   toggleKnotAtX(x) { this._toggleAnchoredAtX('knot', KNOT_STEPS, x); }
 
   /** Click at chart-local (x, y) on a Shift+B entry's crossings: its click
-   * view (avwap_knots.js K.view) — minimal (the default) → rings → chevrons ˄˅ (grey → teal/red) → half circles ∪∩ (grey → teal/red) → slashes ╱╲ (grey → teal/red) → dots → new beginnings → links →
+   * view (avwap_knots.js K.view) — half circles ∪∩ (teal/red, the default → contests → grey) → minimal → rings → chevrons ˄˅ (grey → teal/red) → slashes ╱╲ (grey → teal/red) → dots → new beginnings → links →
    * links' new beginnings → lines → (not the combo step) grey aVWAPs → dots. True if hit. */
   toggleKnotGreyAt(x, y) {
     const id = this._knotPrim?.hitTest(x, y);
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.knot) : null;
     if (!d) return false;
-    const seq = d.step === 'combo' ? [6, 8, 10, 13, 12, 14, 11, 15, 0, 4, 1, 5, 2, 7] : [6, 8, 10, 13, 12, 14, 11, 15, 0, 4, 1, 5, 2, 3, 7];   // minimal, rings, chevrons (grey, colored), half circles (grey, colored), slashes (grey, colored), dots, new beginnings, links, links' new beginnings, lines, (grey), grey + minimal
-    d.knotView = seq[(seq.indexOf(d.knotView ?? 6) + 1) % seq.length];
+    const seq = d.step === 'combo' ? [14, 16, 12, 6, 8, 10, 13, 11, 15, 0, 4, 1, 5, 2, 7] : [14, 16, 12, 6, 8, 10, 13, 11, 15, 0, 4, 1, 5, 2, 3, 7];   // half circles (teal / red, contests, grey), minimal, rings, chevrons (grey, colored), slashes (grey, colored), dots, new beginnings, links, links' new beginnings, lines, (grey), grey + minimal
+    d.knotView = seq[(seq.indexOf(d.knotView ?? 14) + 1) % seq.length];
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
   }

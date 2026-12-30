@@ -635,7 +635,7 @@ function _wireControls() {
     if (e.shiftKey && chart.widenPinchZoneAt(cx, cy)) return;        // Shift+H pinch: density POC zones wider, their aVWAPs drawn (3 steps → back)
     if (e.shiftKey && chart.widenZoneLevelsAt(cx, cy)) return;       // Shift+D size step: wider density levels (0.25 → 0.5 ATR → back)
     if (!e.shiftKey && chart.toggleZoneTapeAt(cx, cy)) return;       // Shift+D tape: purple / orange ↔ teal / red
-    if (!e.shiftKey && chart.toggleKnotGreyAt(cx, cy)) return;       // Shift+B: a crossing — minimal (default) → rings → chevrons ˄˅ (grey → teal/red) → half circles ∪∩ (grey → teal/red) → slashes ╱╲ (grey → teal/red) → dots → new beginnings → links → links' new beginnings → lines (→ grey aVWAPs, first step) → grey aVWAPs + minimal dots → minimal
+    if (!e.shiftKey && chart.toggleKnotGreyAt(cx, cy)) return;       // Shift+B: a crossing — half circles ∪∩ (teal/red, default → contests → grey) → minimal → rings → chevrons ˄˅ (grey → teal/red) → slashes ╱╲ (grey → teal/red) → dots → new beginnings → links → links' new beginnings → lines (→ grey aVWAPs, first step) → grey aVWAPs + minimal dots → half circles
     if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
     if (!e.shiftKey && chart.clickVpsplitAt(cx, cy)) return;   // Shift+K HVN / LVN split: a candle in its span — ↔ relative volume
     if (!e.shiftKey && chart.clickTriAt(cx, cy)) return;       // the Triangles candle style: (one view now — falls through to fading)

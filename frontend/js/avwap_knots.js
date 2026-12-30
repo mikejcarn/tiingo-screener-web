@@ -100,6 +100,10 @@ const KNOT_RING_W    = 1;     // the ring view (K.view 8): outline width (px)
 const KNOT_RING_GROW = 0.75;  // … and how much bigger than the dot (px, radius)
 const KNOT_MONO_RGB  = '200,200,200';   // the mono views (K.view 10–12): one grey, shape tells the direction
 const KNOT_TRI_K     = 1.35;   // … triangle half-width as a multiple of the dot's radius
+// The contests view (K.view 16): the teal / red half circles, with each
+// teal cell lying right next to a red one — same bar or the bar before,
+// within KNOT_CONTEST_ATR × ATR in price — drawn as filled circles instead.
+const KNOT_CONTEST_ATR = 0.5;
 const KNOT_Q = 12;              // dots drawn in this many strength steps (batched; was continuous)
 const KNOT_FULL_DEPTH = 25;     // a crossing fully strong (alpha, size) at this depth
 const KNOT_ALPHA      = [0.22, 1];     // dot opacity shallow → full
@@ -460,12 +464,14 @@ export class KnotPrimitive {
       const dots = [];   // drawn positions, for the click
       // The minimal view: one dot per cell, batched by color and step.
       if (V >= 6) {   // (7: over the grey fan; 8: as hollow rings; 10: one grey, chevrons ˄ up / ˅ down; 11: one grey, slashes ╱ up / ╲ down; 12: one grey, half circles ∪ up / ∩ down — open toward the direction; 13–15: chevrons / half circles / slashes in teal / red)
-        const SH = { 13: 10, 14: 12, 15: 11 }[V] ?? V;   // the shape drawn
+        const SH = { 13: 10, 14: 12, 15: 11, 16: 12 }[V] ?? V;   // the shape drawn (16: the half circles, contests lit)
         const cells = this._cells(C, e);
         const yA = S.priceToCoordinate(100), yB = S.priceToCoordinate(200);
         const lin = (S.priceScale?.().options?.().mode ?? 0) === 0 && yA != null && yB != null;
         const yM = lin ? (k => yA + (k - 100) * (yB - yA) / 100) : (k => S.priceToCoordinate(k));
         const mb = [[], []].map(() => Array.from({ length: KNOT_Q + 1 }, () => []));
+        const hot = [[], []].map(() => Array.from({ length: KNOT_Q + 1 }, () => []));   // view 16: the contested cells
+        const rows = new Map();   // view 16: bar → its cells { px, y, q, ci, p }
         for (let t = Math.max(K.a + 1, from); t <= Math.min(to, K.top); t++) {
           const M = cells.get(t), x0 = ts.logicalToCoordinate(t - 1), x1 = ts.logicalToCoordinate(t);
           if (!M || x0 == null || x1 == null) continue;
@@ -473,19 +479,42 @@ export class KnotPrimitive {
             const y = yM(c.pw / c.w), px = x0 + (x1 - x0) * (c.x / c.w - (t - 1));
             if (y == null) continue;
             const q = Math.round(Math.min(1, c.w / KNOT_MIN_FULL) * KNOT_Q);
-            mb[c.net >= 0 ? 0 : 1][q].push(px, y);
+            if (V === 16) { if (!rows.has(t)) rows.set(t, []); rows.get(t).push({ px, y, q, ci: c.net >= 0 ? 0 : 1, p: c.pw / c.w }); }
+            else mb[c.net >= 0 ? 0 : 1][q].push(px, y);
             if (q / KNOT_Q >= KNOT_CLICK_MIN) dots.push(px, y);
           }
         }
-        for (let q = 0; q <= KNOT_Q; q++) for (let ci = 0; ci < 2; ci++) {
-          const A = mb[ci][q];
+        // View 16 — contests: a teal and a red cell right next to each other
+        // (same bar or the bar before, within KNOT_CONTEST_ATR × ATR in price)
+        // — up and down hand-offs meeting at one spot. Only this bar and the
+        // one before, so nothing looks ahead. Those drawn as filled teal /
+        // red circles; every other mark a half circle as usual.
+        if (V === 16) {
+          const atr = e._getAtr(KNOT_ATR_N);
+          for (const [t, R] of rows) {
+            const near = (atr[t] || 0) * KNOT_CONTEST_ATR, P = rows.get(t - 1) ?? [];
+            for (let k = 0; k < R.length; k++) {
+              const a = R[k];
+              for (const b of [...R.slice(k + 1), ...P]) {
+                if (a.ci === b.ci || Math.abs(a.p - b.p) > near) continue;
+                a.hot = b.hot = true;
+              }
+            }
+          }
+          for (const R of rows.values()) for (const a of R) (a.hot ? hot : mb)[a.ci][a.q].push(a.px, a.y);
+        }
+        const pass = (B, aK, rK, lw, cols = null, disc = false) => { for (let q = 0; q <= KNOT_Q; q++) for (let ci = 0; ci < 2; ci++) {
+          const A = B[ci][q];
           if (!A.length) continue;
-          const f = q / KNOT_Q, r = (KNOT_MIN_DOT[0] + (KNOT_MIN_DOT[1] - KNOT_MIN_DOT[0]) * f) / 2;
-          const col = `rgba(${V >= 10 && V <= 12 ? KNOT_MONO_RGB : ci ? KNOT_DN_RGB : KNOT_UP_RGB},${(KNOT_ALPHA[0] + (KNOT_ALPHA[1] - KNOT_ALPHA[0]) * f).toFixed(3)})`;
-          ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = KNOT_RING_W;
+          const f = q / KNOT_Q, r = rK * (KNOT_MIN_DOT[0] + (KNOT_MIN_DOT[1] - KNOT_MIN_DOT[0]) * f) / 2;
+          const col = `rgba(${cols ? cols[ci] : V >= 10 && V <= 12 ? KNOT_MONO_RGB : ci ? KNOT_DN_RGB : KNOT_UP_RGB},${(aK < 0 ? -aK : aK * (KNOT_ALPHA[0] + (KNOT_ALPHA[1] - KNOT_ALPHA[0]) * f)).toFixed(3)})`;   // (aK < 0: that strength, fixed)
+          ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = lw;
           ctx.beginPath();
           const rr = V === 8 ? Math.max(1, r + KNOT_RING_GROW) : r;   // rings a touch bigger, so the candle shows through
-          if (SH === 12) {   // half circles, opening toward the direction: ∪ up, ∩ down
+          if (disc) {   // filled circles (the contests)
+            const h = r * KNOT_TRI_K * 0.8;
+            for (let k = 0; k < A.length; k += 2) { ctx.moveTo(A[k] + h, A[k + 1]); ctx.arc(A[k], A[k + 1], h, 0, Math.PI * 2); }
+          } else if (SH === 12) {   // half circles, opening toward the direction: ∪ up, ∩ down
             const h = r * KNOT_TRI_K;
             for (let k = 0; k < A.length; k += 2) {
               const x = A[k], y = A[k + 1] + (ci ? h * 0.5 : -h * 0.5);
@@ -505,8 +534,12 @@ export class KnotPrimitive {
               ctx.moveTo(x - h, y + d * h * 0.5); ctx.lineTo(x, y - d * h * 0.5); ctx.lineTo(x + h, y + d * h * 0.5);
             }
           } else for (let k = 0; k < A.length; k += 2) { ctx.moveTo(A[k] + rr, A[k + 1]); ctx.arc(A[k], A[k + 1], rr, 0, Math.PI * 2); }
-          if (V >= 8) { ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke(); } else ctx.fill();
-        }
+          if (V >= 8 && !disc) { ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke(); } else ctx.fill();
+        } };
+        if (V === 16) {   // the contested marks as filled teal / red circles, the rest half circles as usual
+          pass(mb, 1, 1, KNOT_RING_W);
+          pass(hot, 1, 1, KNOT_RING_W, null, true);
+        } else pass(mb, 1, 1, KNOT_RING_W);
       }
       // The crossings in view (by the per-bar index), batched by color and
       // strength step and drawn weakest step first, so the deep ones sit on
