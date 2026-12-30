@@ -49,10 +49,11 @@
  *    from the same anchor (avwap_zones.js drawGoldFill) — the levels where
  *    the aVWAPs are heavier than average, as of each candle — with the
  *    first press's click views; its lines (links, the whole lines) colored
- *    piece by piece by their angle (KNOT_ANG_*: grey → teal → neon rising,
- *    grey → red → magenta falling), the anchor's own aVWAP — the default
- *    line — drawn over it all, likewise, and each gold run tinted on the
- *    same ramp by its heavy aVWAPs' angle (drawGoldFill's rgbOf).
+ *    piece by piece teal where rising, red where falling (two colors, no
+ *    grades), the anchor's own aVWAP — the default line — drawn over it
+ *    all, likewise, and each gold run teal / red by whether its heavy
+ *    aVWAPs are rising or falling (drawGoldFill's rgbOf). (angleColor and
+ *    KNOT_ANG_* stay for the shared helpers Shift+D's pinch step uses.)
  *  - 'levels' (out of the cycle, code kept): the knot levels at the pane's right
  *    edge, the crossings' weight by price over the whole span so far, up
  *    and down stacked, the strongest levels brightest.
@@ -62,8 +63,9 @@ import { drawAvwapFan } from './avwap_density.js';
 
 /** Draw the aVWAP from candle c, from max(c, from) to bar to (≤ top), on
  * ctx (media space), each bar's piece colored by its angle (angleColor of
- * its step in ATR(14) as of that bar): alpha × the angle's factor, width w. */
-export function strokeAngledAvwap(ctx, chart, series, e, c, from, to, alpha, w) {
+ * its step in ATR(14) as of that bar; or colorOf, slope → { rgb, k }): alpha
+ * × the angle's factor, width w. */
+export function strokeAngledAvwap(ctx, chart, series, e, c, from, to, alpha, w, colorOf = angleColor) {
   const ts = chart.timeScale(), cv = e._cumVol, cp = e._cumPV, atrA = e._getAtr(14);
   const v0 = c > 0 ? cv[c - 1] : 0, q0 = c > 0 ? cp[c - 1] : 0;
   const paths = new Map();
@@ -73,7 +75,7 @@ export function strokeAngledAvwap(ctx, chart, series, e, c, from, to, alpha, w) 
     const v = w0 > 0 ? (cp[j] - q0) / w0 : null, y = v != null ? series.priceToCoordinate(v) : null;
     if (x == null || y == null) { pa = null; continue; }
     if (pa) {
-      const g = angleColor(atrA[j] > 0 ? (v - pa.v) / atrA[j] : 0);
+      const g = colorOf(atrA[j] > 0 ? (v - pa.v) / atrA[j] : 0);
       const key = `rgba(${g.rgb},${(alpha * g.k).toFixed(3)})`;
       const P = paths.get(key) ?? paths.set(key, new Path2D()).get(key);
       P.moveTo(pa.x, pa.y); P.lineTo(x, y);
@@ -86,9 +88,22 @@ export function strokeAngledAvwap(ctx, chart, series, e, c, from, to, alpha, w) 
 }
 
 const KNOT_VOL_N      = 20;     // depth: the smaller matched stretch's volume ÷ this many bars' average volume
+// The minimal click view (K.view 6): the crossings merged into cells — per
+// bar, KNOT_MIN_ATR × ATR tall in price — one round dot each at the cell's
+// depth-weighted price, sized and strengthened by its summed depth (full
+// at KNOT_MIN_FULL), teal / red by which direction outweighs. A fraction of
+// the marks, the same knots.
+const KNOT_MIN_ATR  = 0.25;
+const KNOT_MIN_FULL = 60;
+const KNOT_MIN_DOT  = [2, 6];   // diameter (px), light → full
+const KNOT_RING_W    = 1;     // the ring view (K.view 8): outline width (px)
+const KNOT_RING_GROW = 0.75;  // … and how much bigger than the dot (px, radius)
+const KNOT_MONO_RGB  = '200,200,200';   // the mono views (K.view 10–12): one grey, shape tells the direction
+const KNOT_TRI_K     = 1.35;   // … triangle half-width as a multiple of the dot's radius
+const KNOT_Q = 12;              // dots drawn in this many strength steps (batched; was continuous)
 const KNOT_FULL_DEPTH = 25;     // a crossing fully strong (alpha, size) at this depth
 const KNOT_ALPHA      = [0.22, 1];     // dot opacity shallow → full
-const KNOT_DOT        = [1.5, 4];      // dot size (px, square side) shallow → full
+const KNOT_DOT        = [1.5, 4];      // dot size (px, diameter) shallow → full
 const KNOT_CLICK_R    = 6;      // a click this close to a dot…
 const KNOT_CLICK_MIN  = 0.25;   // …of at least this strength toggles the grey aVWAPs
 const KNOT_UP_RGB     = '38,166,154';  // younger crossed above (teal)
@@ -177,6 +192,7 @@ const KNOT_BASE_ALPHA = 0.95;
 export class KnotPrimitive {
   constructor(cm) {
     this._cm = cm;
+    this._bmp = new Map();      // entry id → its cached bitmap ({ k, cv, geo })
     this._caches = new Map();   // anchor → its crossings (a Shift+B entry and the 'knots' candle mode can each have one)
     const renderer = { draw: target => this._draw(target) };
     this._views = [{ renderer: () => renderer, zOrder: () => 'top' }];
@@ -199,7 +215,9 @@ export class KnotPrimitive {
     const cv = e._cumVol, cp = e._cumPV;
     const vol0 = c => (c > 0 ? cv[c - 1] : 0), pv0 = c => (c > 0 ? cp[c - 1] : 0);
     const val = (c, j) => { const w = cv[j] - vol0(c); return w > 0 ? (cp[j] - pv0(c)) / w : NaN; };
+    C.st = C.st ?? [];
     for (let t = C.done + 1; t <= top; t++) {
+      C.st[t - a] = C.xs.length;   // where bar t's crossings start (they lie in [t − 1, t])
       const vbar = t >= KNOT_VOL_N ? (cv[t] - cv[t - KNOT_VOL_N]) / KNOT_VOL_N : cv[t] / (t + 1);
       const O = C.order, now = new Map(), prev = new Map();
       for (const c of O) { now.set(c, val(c, t)); prev.set(c, val(c, t - 1)); }
@@ -241,6 +259,25 @@ export class KnotPrimitive {
 
   /** The links (see KNOT_SEG_*) of crossings C up to bar top: runs
    * { c (the line's candle), x0, x1, up, dn (summed depth) }. Cached. */
+  /** The minimal view's cells (see KNOT_MIN_*): bar → [{ p, w, net }],
+   * built incrementally as crossings are added. */
+  _cells(C, e) {
+    if (!C.cells || C.cellsEngine !== e) { C.cells = new Map(); C.cellsN = 0; C.cellsEngine = e; }
+    const atr = e._getAtr(KNOT_ATR_N);
+    for (let k = C.cellsN; k < C.xs.length; k++) {
+      const X = C.xs[k], t = Math.ceil(X.x), bw = (atr[t] || 0) * KNOT_MIN_ATR;
+      if (!(bw > 0)) continue;
+      const b = Math.floor(X.p / bw);
+      let M = C.cells.get(t);
+      if (!M) C.cells.set(t, M = new Map());
+      const c = M.get(b) ?? { pw: 0, w: 0, net: 0, x: 0 };
+      c.pw += X.p * X.w; c.w += X.w; c.net += X.up ? X.w : -X.w; c.x += X.x * X.w;
+      M.set(b, c);
+    }
+    C.cellsN = C.xs.length;
+    return C.cells;
+  }
+
   _segments(C, top) {
     const k = `${C.a}|${top}|${C.xs.length}`;
     if (C.segKey === k) return C.segs;
@@ -269,6 +306,7 @@ export class KnotPrimitive {
     this._geos = [];
     const e = this._cm._engine, list = this._cm._knotList ?? [];
     if (!e || !this._chart || !this._series || !e._cumVol) return;
+    for (const id of [...this._bmp.keys()]) if (!list.some(K => K.id === id)) this._bmp.delete(id);   // drop removed entries' bitmaps
     for (const K of list) this._drawOne(target, e, K);
   }
 
@@ -292,16 +330,22 @@ export class KnotPrimitive {
     const S = this._series;
     const strength = w => Math.min(1, w / KNOT_FULL_DEPTH);
     const rgb = up => (up ? KNOT_UP_RGB : KNOT_DN_RGB);
-    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+    // The picture is cached as a bitmap and only redrawn when something it
+    // shows changes (the bars, the view, the visible range, the scales, the
+    // size) — a crosshair move just copies it back.
+    const key = [K.id, K.a, K.top, K.step, K.view | 0, from, to, C.xs.length,
+      ts.logicalToCoordinate(from), ts.logicalToCoordinate(to), S.priceToCoordinate(100), S.priceToCoordinate(200)].join('|');
+    const body = (ctx, mediaSize) => {
       ctx.save();
       // Click views (K.view): 0 dots; 1 links alone; 2 the linked aVWAPs whole
       // with their links, live crossings ringed; 3 (first press) dots over the
       // fan in grey.
       const V = K.view | 0;
       // The gold step: Shift+D's ratio-map gold under it all.
-      // Each gold run tinted by its heavy aVWAPs' angle at that candle.
-      if (K.step === 'gold') this._cm._zoneMapPrim?.drawGoldFill(ctx, e, K.a, K.top, zoneAngleRgb);
-      if (K.step !== 'combo' && V === 3) drawAvwapFan(ctx, this._chart, S, e, K.top, [{ from: K.a }], undefined, { styleOf: () => KNOT_GREY, maxLines: KNOT_GREY_MAX });
+      // Each gold run teal where its heavy aVWAPs are rising at that candle,
+      // red where falling — two colors, no grades.
+      if (K.step === 'gold') this._cm._zoneMapPrim?.drawGoldFill(ctx, e, K.a, K.top, sl => (sl >= 0 ? KNOT_UP_RGB : KNOT_DN_RGB));
+      if ((K.step !== 'combo' && V === 3) || V === 7) drawAvwapFan(ctx, this._chart, S, e, K.top, [{ from: K.a }], undefined, { styleOf: () => KNOT_GREY, maxLines: KNOT_GREY_MAX });
       // The links: each aVWAP over its own runs of crossings, under the dots.
       const cv = e._cumVol, cp = e._cumPV;
       const valAt = (c, x) => {   // the line's value at fractional bar x (interpolated)
@@ -332,12 +376,8 @@ export class KnotPrimitive {
       };
       // The gold step's angle coloring: an rgb and a strength factor for a
       // step of ds price over dx bars at bar j.
-      const atrA = e._getAtr(KNOT_ATR_N);
       const angled = K.step === 'gold';
-      const angle = (ds, dx, j) => {
-        const atr = atrA[Math.min(K.top, Math.max(0, j))];
-        return angleColor(atr > 0 && dx > 0 ? ds / dx / atr : 0);
-      };
+      const angle = ds => ({ rgb: ds >= 0 ? KNOT_UP_RGB : KNOT_DN_RGB, k: 1 });   // two colors: rising teal, falling red
       // Stroke line c through fractional bars xs, each piece by its angle,
       // batched by style: alpha × the angle's factor, width w.
       const strokeAngled = (c, xs, alpha, w) => {
@@ -417,26 +457,101 @@ export class KnotPrimitive {
         ctx.stroke();
         firstStretch(r);
       }
-      // The crossings, shallowest first so the deep ones sit on top.
-      const shown = C.xs.filter(c => c.x >= from - 1 && c.x <= to && c.x <= K.top).sort((p, q) => p.w - q.w);
       const dots = [];   // drawn positions, for the click
+      // The minimal view: one dot per cell, batched by color and step.
+      if (V >= 6) {   // (7: over the grey fan; 8: as hollow rings; 10: one grey, chevrons ˄ up / ˅ down; 11: one grey, slashes ╱ up / ╲ down; 12: one grey, half circles ∪ up / ∩ down — open toward the direction; 13–15: chevrons / half circles / slashes in teal / red)
+        const SH = { 13: 10, 14: 12, 15: 11 }[V] ?? V;   // the shape drawn
+        const cells = this._cells(C, e);
+        const yA = S.priceToCoordinate(100), yB = S.priceToCoordinate(200);
+        const lin = (S.priceScale?.().options?.().mode ?? 0) === 0 && yA != null && yB != null;
+        const yM = lin ? (k => yA + (k - 100) * (yB - yA) / 100) : (k => S.priceToCoordinate(k));
+        const mb = [[], []].map(() => Array.from({ length: KNOT_Q + 1 }, () => []));
+        for (let t = Math.max(K.a + 1, from); t <= Math.min(to, K.top); t++) {
+          const M = cells.get(t), x0 = ts.logicalToCoordinate(t - 1), x1 = ts.logicalToCoordinate(t);
+          if (!M || x0 == null || x1 == null) continue;
+          for (const c of M.values()) {
+            const y = yM(c.pw / c.w), px = x0 + (x1 - x0) * (c.x / c.w - (t - 1));
+            if (y == null) continue;
+            const q = Math.round(Math.min(1, c.w / KNOT_MIN_FULL) * KNOT_Q);
+            mb[c.net >= 0 ? 0 : 1][q].push(px, y);
+            if (q / KNOT_Q >= KNOT_CLICK_MIN) dots.push(px, y);
+          }
+        }
+        for (let q = 0; q <= KNOT_Q; q++) for (let ci = 0; ci < 2; ci++) {
+          const A = mb[ci][q];
+          if (!A.length) continue;
+          const f = q / KNOT_Q, r = (KNOT_MIN_DOT[0] + (KNOT_MIN_DOT[1] - KNOT_MIN_DOT[0]) * f) / 2;
+          const col = `rgba(${V >= 10 && V <= 12 ? KNOT_MONO_RGB : ci ? KNOT_DN_RGB : KNOT_UP_RGB},${(KNOT_ALPHA[0] + (KNOT_ALPHA[1] - KNOT_ALPHA[0]) * f).toFixed(3)})`;
+          ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = KNOT_RING_W;
+          ctx.beginPath();
+          const rr = V === 8 ? Math.max(1, r + KNOT_RING_GROW) : r;   // rings a touch bigger, so the candle shows through
+          if (SH === 12) {   // half circles, opening toward the direction: ∪ up, ∩ down
+            const h = r * KNOT_TRI_K;
+            for (let k = 0; k < A.length; k += 2) {
+              const x = A[k], y = A[k + 1] + (ci ? h * 0.5 : -h * 0.5);
+              ctx.moveTo(x + h, y);
+              if (ci) ctx.arc(x, y, h, 0, Math.PI, true); else ctx.arc(x, y, h, 0, Math.PI);
+            }
+          } else if (SH === 11) {   // slashes: ╱ (bottom-left → top-right) up, ╲ down
+            const h = r * KNOT_TRI_K * 0.8, d = ci ? -1 : 1;
+            for (let k = 0; k < A.length; k += 2) {
+              const x = A[k], y = A[k + 1];
+              ctx.moveTo(x - h, y + d * h); ctx.lineTo(x + h, y - d * h);
+            }
+          } else if (SH === 10) {   // chevrons: ˄ up, ˅ down (open strokes)
+            const h = r * KNOT_TRI_K, d = ci ? -1 : 1;
+            for (let k = 0; k < A.length; k += 2) {
+              const x = A[k], y = A[k + 1];
+              ctx.moveTo(x - h, y + d * h * 0.5); ctx.lineTo(x, y - d * h * 0.5); ctx.lineTo(x + h, y + d * h * 0.5);
+            }
+          } else for (let k = 0; k < A.length; k += 2) { ctx.moveTo(A[k] + rr, A[k + 1]); ctx.arc(A[k], A[k + 1], rr, 0, Math.PI * 2); }
+          if (V >= 8) { ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke(); } else ctx.fill();
+        }
+      }
+      // The crossings in view (by the per-bar index), batched by color and
+      // strength step and drawn weakest step first, so the deep ones sit on
+      // top — one fill per batch instead of one per dot.
+      const i0 = from > K.a ? (C.st[from - K.a] ?? 0) : 0, i1 = to + 1 - K.a < C.st.length ? C.st[to + 1 - K.a] : C.xs.length;
+      const shown = V >= 6 ? [] : C.xs.slice(i0, i1);
+      const COLS = [KNOT_UP_RGB, KNOT_DN_RGB, KNOT_FIRST_UP, KNOT_FIRST_DN];
+      const batches = Array.from({ length: COLS.length * (KNOT_Q + 1) }, () => []);   // [color × step] → x, y, size, …
+      const xb = new Map();        // bar → its x (logicalToCoordinate), once per bar
       const firsts = (this._segments(C, K.top), C.firsts);
       // The lines view's live dots: the current bar's deepest crossings.
       const live = new Set(V === 2 ? C.xs.filter(c => c.x > K.top - 1 && c.x <= K.top && c.w >= KNOT_SEG_MIN)
         .sort((p, q) => q.w - p.w).slice(0, KNOT_LIVE_N) : []);
+      const xOf = j => { if (!xb.has(j)) xb.set(j, ts.logicalToCoordinate(j)); return xb.get(j); };
+      // Price → y: on a normal (linear) price scale a straight line through
+      // two reference prices (one library call per dot was most of the cost);
+      // otherwise the library's own mapping.
+      const ya = S.priceToCoordinate(100), yb2 = S.priceToCoordinate(200);
+      const linear = (S.priceScale?.().options?.().mode ?? 0) === 0 && ya != null && yb2 != null;
+      const yOf = linear ? (k => ya + (k - 100) * (yb2 - ya) / 100) : (k => S.priceToCoordinate(k));
       for (const c of shown) {
-        const x = ts.logicalToCoordinate(Math.floor(c.x)), x2 = ts.logicalToCoordinate(Math.floor(c.x) + 1), y = S.priceToCoordinate(c.p);
+        if (c.x > K.top) continue;
+        const j = Math.floor(c.x), x = xOf(j), x2 = xOf(j + 1), y = yOf(c.p);
         if (x == null || y == null) continue;
-        const px = x2 != null ? x + (x2 - x) * (c.x - Math.floor(c.x)) : x;
-        const f = strength(c.w), s = KNOT_DOT[0] + (KNOT_DOT[1] - KNOT_DOT[0]) * f;
+        const px = x2 != null ? x + (x2 - x) * (c.x - j) : x;
+        const f = strength(c.w);
         if (V === 0 || V === 3 || V === 4) {
-          ctx.fillStyle = `rgba(${V === 4 && firsts.has(c) ? (c.up ? KNOT_FIRST_UP : KNOT_FIRST_DN) : rgb(c.up)},${(KNOT_ALPHA[0] + (KNOT_ALPHA[1] - KNOT_ALPHA[0]) * f).toFixed(3)})`;
-          ctx.fillRect(px - s / 2, y - s / 2, s, s);
+          const q = Math.round(f * KNOT_Q), fq = q / KNOT_Q, s = KNOT_DOT[0] + (KNOT_DOT[1] - KNOT_DOT[0]) * fq;
+          const ci = (V === 4 && firsts.has(c) ? 2 : 0) + (c.up ? 0 : 1);
+          batches[ci * (KNOT_Q + 1) + q].push(px - s / 2, y - s / 2, s);
         } else if (V === 2 && live.has(c)) {
           ctx.fillStyle = `rgba(${rgb(c.up)},${KNOT_LIVE_DOT_ALPHA})`;
-          ctx.fillRect(px - KNOT_LIVE_DOT / 2, y - KNOT_LIVE_DOT / 2, KNOT_LIVE_DOT, KNOT_LIVE_DOT);
+          ctx.beginPath(); ctx.arc(px, y, KNOT_LIVE_DOT / 2, 0, Math.PI * 2); ctx.fill();
         }
         if (f >= KNOT_CLICK_MIN) dots.push(px, y);
+      }
+      for (let q = 0; q <= KNOT_Q; q++) {   // weakest step first
+        for (let ci = 0; ci < COLS.length; ci++) {
+          const A = batches[ci * (KNOT_Q + 1) + q];
+          if (!A.length) continue;
+          ctx.fillStyle = `rgba(${COLS[ci]},${(KNOT_ALPHA[0] + (KNOT_ALPHA[1] - KNOT_ALPHA[0]) * q / KNOT_Q).toFixed(3)})`;
+          ctx.beginPath();   // round dots, one path per batch
+          for (let k = 0; k < A.length; k += 3) { const r = A[k + 2] / 2; ctx.moveTo(A[k] + r + r, A[k + 1] + r); ctx.arc(A[k] + r, A[k + 1] + r, r, 0, Math.PI * 2); }
+          ctx.fill();
+        }
       }
       // The gold step's default line: the anchor's own aVWAP, by its angle.
       if (angled) {
@@ -473,8 +588,24 @@ export class KnotPrimitive {
           if (y1 > y0) lv = { x0: xr - KNOT_LVL_W, x1: xr, y0, y1 };
         }
       }
-      this._geos.push({ id: K.id, dots, lv });
       ctx.restore();
+      return { id: K.id, dots, lv };
+    };
+    target.useBitmapCoordinateSpace(({ context, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+      const k = `${key}|${bitmapSize.width}x${bitmapSize.height}|${hr}|${vr}`;
+      let B = this._bmp.get(K.id);
+      if (!B || B.k !== k) {
+        const cv = B?.cv && B.cv.width === bitmapSize.width && B.cv.height === bitmapSize.height ? B.cv
+          : Object.assign(document.createElement('canvas'), { width: bitmapSize.width, height: bitmapSize.height });
+        const c2 = cv.getContext('2d');
+        c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, cv.width, cv.height);
+        c2.scale(hr, vr);
+        const geo = body(c2, { width: bitmapSize.width / hr, height: bitmapSize.height / vr });
+        B = { k, cv, geo };
+        this._bmp.set(K.id, B);
+      }
+      context.drawImage(B.cv, 0, 0);
+      this._geos.push(B.geo);
     });
   }
 }

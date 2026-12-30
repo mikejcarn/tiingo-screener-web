@@ -307,7 +307,7 @@ const DENS_PAIR_RGB = { hi: '239,83,80', lo: '38,166,154' };   // Alt+H high / l
 const DENS_REANCHOR_BARS = 2;
 const AVC_STEPS = ['members', 'va', 'ldiv', 'curve', 'tension'];   // ('dual' out of the cycle; its code kept)   // Shift+A presses over its anchor: then removed ('zones' is a click on 'members')
 const ZM_LEVEL_STEPS = 2;   // Shift+D size step: Shift+click level widths (avwap_zones.js ZM_LEVEL_ATR), then back
-const ZM_STEPS  = ['size', 'gold', 'pinch', 'tape', 'confl'];   // ('osc' out of the cycle; its code kept)   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
+const ZM_STEPS  = ['gold', 'size', 'pinch', 'tape', 'confl'];   // ('osc' out of the cycle; its code kept)   // ('persist' is a click on 'tape')   // Shift+D (avwap_zones.js), likewise
 const KNOT_STEPS = ['knots', 'combo', 'gold'];   // Shift+B (avwap_knots.js): its presses over its anchor, then removed
 // Shift+H presses over a pinch's candle step its volume profile through these
 // (avwap_density.js _pinchVpBar): orange; purple / orange (the '<' profile's
@@ -393,6 +393,7 @@ export const CANDLE_STYLES = [
   { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
   { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level, sized by the day's volume — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
+  { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: OHLC bars (a stick from high to low, a tick left at the open and right at the close) → hollow candles (up days a see-through fill, down days an outline) → a close line over faint high–low sticks → an OHLC path (one connected line: each day open → its nearer extreme → the other → close, thicker on heavy volume) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average) → the wave with its cost-basis dot (up days' dots filled, down days' rings) → the cost-basis diamonds (up days a see-through fill, down days an outline)." },
   { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: lines (the default — thin grey high / low curves, the cost-basis line in faded volume orange, thicker on heavier days, and a ring at each close, teal / red by control, no cloud; ring strength and size by volume) → stems (no grey curves: each day's wick a teal / red line straight up and down from its ring, and the cost-basis line running through every wick; all at one strength, volume in the ring size only) → pins (no ribbon at all: each day a thin wick high to low, a thick stroke from its close to its cost basis, and a filled dot at the close — one size for every day — all teal / red, stronger on heavier days) → plain (grey glow, a faint white line through the closes, dots sized by volume, teal / red by close vs cost basis, and at each close a white circle reaching its cost basis) → zones (a range-trading picture: the glow's upper half a teal overbought zone, its lower half a red oversold zone; the inner close–cost-basis ribbon and the dots in the color of the zone the close leans into, grey at mid-range; dot size by volume)" },
 ];
 const CANDLE_STYLE_IDS = CANDLE_STYLES.map(s => s.id);
@@ -425,6 +426,30 @@ const COST_SET = [
   { style: 'ctri', faint: false, label: 'diamonds' },
   { style: 'ctri', faint: true,  label: 'diamonds, faded' },
 ];
+// The Monochrome style's click views (a click on a candle steps them).
+const MONO_SET = [
+  { view: 'ohlc',   label: 'OHLC bars' },
+  { view: 'hollow', label: 'hollow candles' },
+  { view: 'line',   label: 'close line' },
+  { view: 'path',   label: 'OHLC path' },
+  { view: 'vol',    label: 'OHLCV bars' },
+  { view: 'wave',   label: 'wave + cost-basis dot' },
+  { view: 'diamond', label: 'cost-basis diamonds' },
+];
+const MONO_DARK  = '200,200,200';   // the one grey (dark theme)
+const MONO_LIGHT = '60,60,60';      // … light theme
+const MONO_ALPHA = 0.85;
+const MONO_DIAMOND_EDGE = 0.5;     // the cost-basis diamonds view: outline and wick strength
+const MONO_DIAMOND_FILL = 0.15;    // … and the up days' fill (was 0.3, as the hollow candles')
+const MONO_FILL_ALPHA = 0.35;      // hollow candles: the up days' fill (see-through, so colored indicators read through it)
+const MONO_TICK  = 0.38;            // OHLC ticks: share of the slot …
+const MONO_TICK_PX = [1.5, 7];      // … held here (px)
+const MONO_RANGE_ALPHA = 0.28;      // the close-line view's high–low sticks
+const MONO_LINE_W = 1.5;            // … and its line
+const MONO_PATH_W = [1, 2.5];       // the OHLC path: line width (px) by the day's volume, quiet → heavy
+const MONO_VOL_W  = [1, 3.5];       // OHLCV: stick width (px), quiet → heavy
+const MONO_VOL_ALPHA = [0.35, 1];   // … and strength
+const MONO_VOL_LO = 0.5, MONO_VOL_HI = 2;   // relative volume mapped onto those ranges
 const DRAW_STYLE_IDS = [...CANDLE_STYLE_IDS, ...NORMAL_STYLES.map(s => s.id), ...COST_STYLES.map(s => s.id)];
 const CANDLE_STYLE_KEY = 'chartCandleStyle';
 const RIBBON_VIEW_KEY  = 'chartRibbonView';    // its click view: 'lines' (default) → 'stems' → 'pins' → 'plain' → 'color'
@@ -688,6 +713,36 @@ class CandleStylePrimitive {
       });
       return;
     }
+    if (cm._candleStyle === 'mono') {
+      const mv = MONO_SET[cm._monoView ?? 0].view;
+      if (mv === 'wave' || mv === 'diamond') {   // the color styles' shapes, in the one grey: up days a see-through fill, down days an outline
+        const rgb = isDark() ? MONO_DARK : MONO_LIGHT;
+        // The diamonds: drawn opaque on their own layer, then the layer faded as
+        // a whole (MONO_DIAMOND_EDGE) — so the wick and the outline meeting at
+        // the tips can't double up into a brighter seam.
+        const solid = `rgba(${rgb},${mv === 'diamond' ? 1 : MONO_ALPHA})`;
+        const see = `rgba(${rgb},${(mv === 'diamond' ? MONO_DIAMOND_FILL / MONO_DIAMOND_EDGE : MONO_ALPHA * MONO_FILL_ALPHA).toFixed(3)})`;
+        const grey = bars.map(b => (b?.open == null ? b : { ...b, color: b.close >= b.open ? see : C_CLEAR, borderColor: solid, wickColor: solid }));
+        if (mv === 'diamond') {
+          target.useBitmapCoordinateSpace(({ context, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+            const cv = this._monoLayer && this._monoLayer.width === bitmapSize.width && this._monoLayer.height === bitmapSize.height
+              ? this._monoLayer : (this._monoLayer = Object.assign(document.createElement('canvas'), { width: bitmapSize.width, height: bitmapSize.height }));
+            const c2 = cv.getContext('2d');
+            c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, cv.width, cv.height); c2.scale(hr, vr);
+            const layer = { useMediaCoordinateSpace: fn => fn({ context: c2, mediaSize: { width: bitmapSize.width / hr, height: bitmapSize.height / vr } }) };
+            this._drawPlainPlus(layer, grey, from, to, ts, series, spacing, 'ctri');
+            context.save(); context.globalAlpha = MONO_DIAMOND_EDGE; context.drawImage(cv, 0, 0); context.restore();
+          });
+        }
+        else {
+          this._drawWave(target, grey, from, to, ts, series, spacing);
+          this._drawWaveDots(target, grey, from, to, ts, series, spacing, avgBefore, vol, true);
+        }
+        return;
+      }
+      this._drawMono(target, bars, from, to, ts, series, spacing, MONO_SET[cm._monoView ?? 0].view, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; });
+      return;
+    }
     if (cm._candleStyle === 'ribbon2') {
       const view = cm._ribbonView ?? 'lines';   // its click view
       const volR = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
@@ -709,38 +764,7 @@ class CandleStylePrimitive {
     }
     if (cm._candleStyle === 'wave' || cm._candleStyle === 'wavecb') {
       this._drawWave(target, bars, from, to, ts, series, spacing);
-      if (cm._candleStyle === 'wavecb') target.useMediaCoordinateSpace(({ context: ctx }) => {   // the cost-basis dots, on the curves
-        const rOf = i => {   // the dot's radius by the day's volume
-          const a = avgBefore(i), g = Math.pow(Math.max(0, Math.min(1, ((a > 0 ? vol(i) / a : 1) - RIB3_VOL_LO) / (RIB3_VOL_HI - RIB3_VOL_LO))), RIB3_VOL_EASE);
-          return Math.max(WAVECB_R_PX[0], Math.min(WAVECB_R_PX[1], spacing * (WAVECB_R[0] + (WAVECB_R[1] - WAVECB_R[0]) * g)));
-        };
-        for (let i = from; i <= to; i++) {
-          const b = bars[i];
-          if (b?.open == null) continue;
-          const x = ts.logicalToCoordinate(i);
-          const up = b.close >= b.open;
-          const [p1, p2] = up ? [b.low, b.high] : [b.high, b.low];
-          const y1 = series.priceToCoordinate(p1), y2 = series.priceToCoordinate(p2);
-          const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
-          const yT = series.priceToCoordinate((b.high + b.low + b.close) / 3);
-          if (x == null || y1 == null || y2 == null || yO == null || yC == null || yT == null) continue;
-          const { fill, edge } = _shapeColors(b);
-          const color = edge ?? fill;
-          if (!color) continue;
-          // Where the wave crosses the level on its middle run (low ↔ high —
-          // it always does, once): S(u) = f there, u ∈ [0, 1].
-          let t = 0.5;
-          if (Math.abs(y2 - y1) >= 0.5) {
-            const { t1, D } = _waveTurns((yO - y1) / (y2 - y1), (yC - y1) / (y2 - y1));
-            const f = Math.max(0, Math.min(1, (yT - y1) / (y2 - y1)));
-            let lo = 0, hi = 1;
-            for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (m * m * (3 - 2 * m) < f) lo = m; else hi = m; }
-            t = t1 + ((lo + hi) / 2) * D;
-          }
-          ctx.fillStyle = color;
-          ctx.beginPath(); ctx.arc(x - spacing / 2 + t * spacing, yT, rOf(i), 0, Math.PI * 2); ctx.fill();
-        }
-      });
+      if (cm._candleStyle === 'wavecb') this._drawWaveDots(target, bars, from, to, ts, series, spacing, avgBefore, vol);
       return;
     }
     target.useMediaCoordinateSpace(({ context: ctx }) => {
@@ -769,6 +793,140 @@ class CandleStylePrimitive {
     });
   }
 }
+
+/** Wave + cost basis's dots: where each bar's wave crosses its cost-basis
+ * level, sized by the day's volume (hollowDown: down days as rings — the
+ * Monochrome style's look). */
+CandleStylePrimitive.prototype._drawWaveDots = function (target, bars, from, to, ts, series, spacing, avgBefore, vol, hollowDown = false) {
+  target.useMediaCoordinateSpace(({ context: ctx }) => {   // the cost-basis dots, on the curves
+    const rOf = i => {   // the dot's radius by the day's volume
+      const a = avgBefore(i), g = Math.pow(Math.max(0, Math.min(1, ((a > 0 ? vol(i) / a : 1) - RIB3_VOL_LO) / (RIB3_VOL_HI - RIB3_VOL_LO))), RIB3_VOL_EASE);
+      return Math.max(WAVECB_R_PX[0], Math.min(WAVECB_R_PX[1], spacing * (WAVECB_R[0] + (WAVECB_R[1] - WAVECB_R[0]) * g)));
+    };
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (b?.open == null) continue;
+      const x = ts.logicalToCoordinate(i);
+      const up = b.close >= b.open;
+      const [p1, p2] = up ? [b.low, b.high] : [b.high, b.low];
+      const y1 = series.priceToCoordinate(p1), y2 = series.priceToCoordinate(p2);
+      const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+      const yT = series.priceToCoordinate((b.high + b.low + b.close) / 3);
+      if (x == null || y1 == null || y2 == null || yO == null || yC == null || yT == null) continue;
+      const { fill, edge } = _shapeColors(b);
+      const color = edge ?? fill;
+      if (!color) continue;
+      // Where the wave crosses the level on its middle run (low ↔ high —
+      // it always does, once): S(u) = f there, u ∈ [0, 1].
+      let t = 0.5;
+      if (Math.abs(y2 - y1) >= 0.5) {
+        const { t1, D } = _waveTurns((yO - y1) / (y2 - y1), (yC - y1) / (y2 - y1));
+        const f = Math.max(0, Math.min(1, (yT - y1) / (y2 - y1)));
+        let lo = 0, hi = 1;
+        for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (m * m * (3 - 2 * m) < f) lo = m; else hi = m; }
+        t = t1 + ((lo + hi) / 2) * D;
+      }
+      ctx.beginPath(); ctx.arc(x - spacing / 2 + t * spacing, yT, rOf(i), 0, Math.PI * 2);
+      if (hollowDown && !up) { ctx.strokeStyle = color; ctx.lineWidth = 1.25; ctx.stroke(); } else { ctx.fillStyle = color; ctx.fill(); }
+    }
+  });
+};
+
+/** The Monochrome style (MONO_SET): classic price bars in one grey. */
+CandleStylePrimitive.prototype._drawMono = function (target, bars, from, to, ts, series, spacing, view, volR) {
+  const rgb = isDark() ? MONO_DARK : MONO_LIGHT;
+  const col = a => `rgba(${rgb},${a.toFixed(3)})`;
+  target.useMediaCoordinateSpace(({ context: ctx }) => {
+    const tick = Math.max(MONO_TICK_PX[0], Math.min(MONO_TICK_PX[1], spacing * MONO_TICK));
+    const crisp = (x, w) => (Math.round(w) % 2 ? Math.round(x) + 0.5 : Math.round(x));   // sharp 1 px / 3 px lines
+    if (view === 'path') {   // one connected line: each bar open → nearer extreme → other extreme → close, across its slot
+      ctx.strokeStyle = col(MONO_ALPHA); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      let prev = null;
+      for (let i = from; i <= to; i++) {
+        const b = bars[i];
+        if (b?.open == null) { prev = null; continue; }
+        const x = ts.logicalToCoordinate(i);
+        const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+        const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+        if (x == null || yH == null || yL == null || yO == null || yC == null) { prev = null; continue; }
+        const hiFirst = b.high - b.open < b.open - b.low || (b.high - b.open === b.open - b.low && b.close < b.open);
+        const [y1, y2] = hiFirst ? [yH, yL] : [yL, yH];
+        const h = spacing / 2 * 0.8;
+        const pts = [x - h, yO, x - h / 3, y1, x + h / 3, y2, x + h, yC];
+        const g = Math.max(0, Math.min(1, (volR(i) - MONO_VOL_LO) / (MONO_VOL_HI - MONO_VOL_LO)));
+        ctx.lineWidth = MONO_PATH_W[0] + (MONO_PATH_W[1] - MONO_PATH_W[0]) * g;
+        ctx.beginPath();
+        if (prev) { ctx.moveTo(prev[0], prev[1]); ctx.lineTo(pts[0], pts[1]); } else ctx.moveTo(pts[0], pts[1]);   // the overnight join
+        for (let k = 2; k < 8; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
+        ctx.stroke();
+        prev = [pts[6], pts[7]];
+      }
+      return;
+    }
+    if (view === 'line') {   // faint high–low sticks, then one line through the closes
+      ctx.strokeStyle = col(MONO_ALPHA * MONO_RANGE_ALPHA); ctx.lineWidth = 1;
+      ctx.beginPath();
+      const pts = [];
+      for (let i = from; i <= to; i++) {
+        const b = bars[i];
+        if (b?.open == null) continue;
+        const x = ts.logicalToCoordinate(i), yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low), yC = series.priceToCoordinate(b.close);
+        if (x == null || yH == null || yL == null || yC == null) continue;
+        const xc = crisp(x, 1);
+        ctx.moveTo(xc, yH); ctx.lineTo(xc, yL);
+        pts.push(x, yC);
+      }
+      ctx.stroke();
+      if (pts.length >= 4) {
+        ctx.strokeStyle = col(MONO_ALPHA); ctx.lineWidth = MONO_LINE_W; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+        for (let k = 2; k < pts.length; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
+        ctx.stroke();
+      }
+      return;
+    }
+    const bw = _candleBodyWidth(spacing, window.devicePixelRatio || 1);
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (b?.open == null) continue;
+      const x = ts.logicalToCoordinate(i);
+      const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+      const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+      if (x == null || yH == null || yL == null || yO == null || yC == null) continue;
+      if (view === 'hollow') {   // up days a see-through fill, down days an outline; the wick stops at the body
+        const top = Math.min(yO, yC), bot = Math.max(yO, yC, top + 1), up = b.close >= b.open;
+        ctx.fillStyle = col(MONO_ALPHA);
+        _splitWick(ctx, x, yH, yL, top, bot, 1);
+        if (!up && bw >= 3) {   // down day: an outline
+          ctx.strokeStyle = col(MONO_ALPHA); ctx.lineWidth = 1;
+          ctx.strokeRect(Math.round(x - bw / 2) + 0.5, Math.round(top) + 0.5, Math.max(1, Math.round(bw) - 1), Math.max(0, Math.round(bot - top) - 1));
+        } else {   // up day (or too thin to outline): a see-through fill with a solid edge
+          ctx.fillStyle = col(MONO_ALPHA * MONO_FILL_ALPHA);
+          ctx.fillRect(x - bw / 2, top, bw, bot - top);
+          if (bw >= 3) {
+            ctx.strokeStyle = col(MONO_ALPHA); ctx.lineWidth = 1;
+            ctx.strokeRect(Math.round(x - bw / 2) + 0.5, Math.round(top) + 0.5, Math.max(1, Math.round(bw) - 1), Math.max(0, Math.round(bot - top) - 1));
+          }
+        }
+        continue;
+      }
+      let w = 1, a = MONO_ALPHA;
+      if (view === 'vol') {   // OHLCV: thicker, brighter on heavy volume
+        const g = Math.max(0, Math.min(1, (volR(i) - MONO_VOL_LO) / (MONO_VOL_HI - MONO_VOL_LO)));
+        w = MONO_VOL_W[0] + (MONO_VOL_W[1] - MONO_VOL_W[0]) * g;
+        a = MONO_VOL_ALPHA[0] + (MONO_VOL_ALPHA[1] - MONO_VOL_ALPHA[0]) * g;
+      }
+      ctx.strokeStyle = col(a); ctx.lineWidth = w; ctx.lineCap = 'butt';
+      const xc = view === 'vol' ? x : crisp(x, 1);
+      ctx.beginPath();
+      ctx.moveTo(xc, yH - (w > 1 ? 0 : 0)); ctx.lineTo(xc, yL);   // the stick
+      const yc = view === 'vol' ? yC : Math.round(yC) + 0.5, yo = view === 'vol' ? yO : Math.round(yO) + 0.5;
+      { ctx.moveTo(xc - w / 2, yo); ctx.lineTo(xc - w / 2 - tick, yo); }   // open, left
+      ctx.moveTo(xc + w / 2, yc); ctx.lineTo(xc + w / 2 + tick, yc);                           // close, right
+      ctx.stroke();
+    }
+  });
+};
 
 /** A candle's wick as two pieces — high to the body's top, the body's bottom
  * to low — never through the body, so a see-through body stays clean. */
@@ -1903,6 +2061,7 @@ export class ChartManager {
     this._normalView = 0;
     this._waveView = 0;
     this._costView = 0;
+    this._monoView = 0;
     this._candleStyle = 'standard';   // indicator menu: Candles ⚙ (for this visit only)
     this._styleCandles = null;
     this._candleEndIdx = null;        // ranged coloring's end bar (',' then Shift+K), null = to the current bar
@@ -2298,7 +2457,7 @@ export class ChartManager {
     for (const d of this._densities ?? []) {
       if (d.knot) {
         // Shift+B aVWAP knots (avwap_knots.js): from its anchor to this bar, or to its window's end.
-        if (d.a <= n) this._knotList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step, view: d.knotView | 0 });
+        if (d.a <= n) this._knotList.push({ id: d.id, a: d.a, top: this._pinchTop(d, n), step: d.step, view: d.knotView ?? 6 });   // opens on the minimal view
         continue;
       }
       if (d.zmap) {
@@ -2934,7 +3093,7 @@ export class ChartManager {
     const hit = this._zoneMapPrim?.hitPart(x, y), id = hit?.id;
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.zmap) : null;
     if (!d || (d.step !== 'tape' && d.step !== 'size' && d.step !== 'confl' && d.step !== 'osc' && d.step !== 'pinch' && d.step !== 'gold')) return false;
-    if (d.step === 'gold') { d.goldView = d.goldView === 'flat' ? null : 'flat'; if (this._curN >= 0) this.reveal(this._curN); return true; }   // the gold map ↔ its flat background band
+    if (d.step === 'gold') { d.goldView = d.goldView === 'detail' ? null : 'detail'; if (this._curN >= 0) this.reveal(this._curN); return true; }   // the flat background band ↔ the detailed gold map
     if (d.step === 'pinch') { d.pinchView = { null: 'amber', amber: 'band', band: 'orange', orange: null }[d.pinchView ?? null]; if (this._curN >= 0) this.reveal(this._curN); return true; }   // tinted clouds → amber bands → bands by angle → orange detail
     if (d.step === 'osc') { d.oscIchi = ((d.oscIchi | 0) + 1) % 4; if (this._curN >= 0) this.reveal(this._curN); return true; }   // off → Ichimoku cloud → cost-basis Ichimoku → both
     if (d.step === 'confl') d.conflView = { base: 'ldiv', ldiv: 'lvn', lvn: null }[d.conflView ?? 'base'];
@@ -2945,7 +3104,7 @@ export class ChartManager {
   }
 
   /** Shift+D over a candle: aVWAP density zone maps from it (avwap_zones.js),
-   * stepped 'tape' → 'persist' → 'size' → 'confl' → removed — as Shift+A. */
+   * stepped 'gold' → 'size' → 'pinch' → 'tape' → 'confl' → removed — as Shift+A. */
   toggleZoneMapAtX(x) { this._toggleAnchoredAtX('zmap', ZM_STEPS, x); }
 
   /** Shift+A / Shift+D: one entry of kind flag at a time. Again over its
@@ -2990,14 +3149,14 @@ export class ChartManager {
   toggleKnotAtX(x) { this._toggleAnchoredAtX('knot', KNOT_STEPS, x); }
 
   /** Click at chart-local (x, y) on a Shift+B entry's crossings: its click
-   * view (avwap_knots.js K.view) — dots → new beginnings → links → links' new
-   * beginnings → lines → (not the combo step) grey aVWAPs → dots. True if hit. */
+   * view (avwap_knots.js K.view) — minimal (the default) → rings → chevrons ˄˅ (grey → teal/red) → half circles ∪∩ (grey → teal/red) → slashes ╱╲ (grey → teal/red) → dots → new beginnings → links →
+   * links' new beginnings → lines → (not the combo step) grey aVWAPs → dots. True if hit. */
   toggleKnotGreyAt(x, y) {
     const id = this._knotPrim?.hitTest(x, y);
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.knot) : null;
     if (!d) return false;
-    const seq = d.step === 'combo' ? [0, 4, 1, 5, 2] : [0, 4, 1, 5, 2, 3];   // dots, new beginnings, links, links' new beginnings, lines, (grey)
-    d.knotView = seq[(seq.indexOf(d.knotView | 0) + 1) % seq.length];
+    const seq = d.step === 'combo' ? [6, 8, 10, 13, 12, 14, 11, 15, 0, 4, 1, 5, 2, 7] : [6, 8, 10, 13, 12, 14, 11, 15, 0, 4, 1, 5, 2, 3, 7];   // minimal, rings, chevrons (grey, colored), half circles (grey, colored), slashes (grey, colored), dots, new beginnings, links, links' new beginnings, lines, (grey), grey + minimal
+    d.knotView = seq[(seq.indexOf(d.knotView ?? 6) + 1) % seq.length];
     if (this._curN >= 0) this.reveal(this._curN);
     return true;
   }
@@ -3241,7 +3400,8 @@ export class ChartManager {
   /** Click at chart-local (x, y) on a Ctrl+. ranked fan: toggle its support / resistance coloring. True if one was hit. */
   /** Click at chart-local (x, y) on a candle (within its high–low): plain
    * candles faded (see-through, so drawings read through the price action)
-   * ↔ normal, until the page reloads. Last in the click chain — anything else under the
+   * ↔ normal, until the page reloads (not on the Ctrl+Z / Shift+X undo stack —
+   * candle styles stay as clicked). Last in the click chain — anything else under the
    * click goes first. True if a candle was hit. */
   toggleFaintAt(x, y) {
     if (!this._engine || this._curN < 0) return false;
@@ -3250,24 +3410,26 @@ export class ChartManager {
     const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
     if (yH == null || yL == null || y < yH - 4 || y > yL + 4) return false;
     if (this._isCost()) {   // the Cost basis set: fish / diamonds, each plain or faded
-      this._engine.pushUndoStep({ faint: { prev: this._faint, cost: this._costView ?? 0 } });
       this._setCostView(((this._costView ?? 0) + 1) % COST_SET.length);
       this._toast?.(`Cost basis: ${COST_SET[this._costView].label}`);
       return true;
     }
+    if (this._candleStyle === 'mono') {   // Monochrome: its next view
+      this._monoView = ((this._monoView ?? 0) + 1) % MONO_SET.length;
+      if (this._curN >= 0) this.reveal(this._curN);
+      this._toast?.(`Monochrome: ${MONO_SET[this._monoView].label}`);
+      return true;
+    }
     if (this._candleStyle === 'wavecb') {   // Wave + cost basis: curves / tape, each plain or faded
-      this._engine.pushUndoStep({ faint: { prev: this._faint, wave: this._waveView ?? 0 } });
       this._setWaveView(((this._waveView ?? 0) + 1) % WAVE_SET.length);
       this._toast?.(`Wave: ${WAVE_SET[this._waveView].label}`);
       return true;
     }
-    if (this._isNormal()) {   // the normal-candle set: its next view (Shift+X / Ctrl+Z steps back)
-      this._engine.pushUndoStep({ faint: { prev: this._faint, normal: this._normalView ?? 0 } });
+    if (this._isNormal()) {   // the normal-candle set: its next view
       this._setNormalView(((this._normalView ?? 0) + 1) % NORMAL_SET.length);
       this._toast?.(`Candles: ${NORMAL_SET[this._normalView].label}`);
       return true;
     }
-    this._engine.pushUndoStep({ faint: { prev: this._faint } });   // Shift+X / Ctrl+Z switches it back
     this._setFaint(!this._faint);
     return true;
   }
@@ -3309,7 +3471,7 @@ export class ChartManager {
     } else if (id === 'tri') {   // the Cost basis set, on its current view
       const v = COST_SET[this._costView ?? 0];
       this._candleStyle = v.style; this._faint = v.faint;
-    } else { this._candleStyle = id; this._faint = false; if (id === 'wavecb') this._waveView = 0; }
+    } else { this._candleStyle = id; this._faint = false; if (id === 'wavecb') this._waveView = 0; if (id === 'mono') this._monoView = 0; }
         if (this._curN >= 0) this.reveal(this._curN);
     window.dispatchEvent(new CustomEvent('candlestylechange', { detail: id }));   // an open indicator menu re-renders
   }
@@ -3333,13 +3495,6 @@ export class ChartManager {
     const r = this._engine.undoManualAnchor();
     if (r?.candle) {                         // a Shift+K step — restore the state before it
       this._setCandleState(r.candle.mode, r.candle.refIdx, r.candle.endIdx, !!r.candle.sliced);
-      return null;
-    }
-    if (r?.faint) {                          // a candle click's fading (or normal-set view) — switch it back
-      if (r.faint.cost != null && this._isCost()) this._setCostView(r.faint.cost);
-      else if (r.faint.wave != null && this._candleStyle === 'wavecb') this._setWaveView(r.faint.wave);
-      else if (r.faint.normal != null && this._isNormal()) this._setNormalView(r.faint.normal);
-      else this._setFaint(r.faint.prev);
       return null;
     }
     if (r?.density) {                        // a Alt+H profile — remove it (a redrawn Shift+H pinch: restore it as it was)

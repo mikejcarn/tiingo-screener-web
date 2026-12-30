@@ -8,14 +8,15 @@
  * a level is "in a zone" when it's above half the densest level (the orange
  * side of the '<' profile's purple / orange, applied to aVWAP density).
  *
- * Steps (chart.js toggleZoneMapAtX, the entry's step; press order: 'size'
- *  (clicks: its histogram and its views, below), 'gold', 'pinch', 'tape'
+ * Steps (chart.js toggleZoneMapAtX, the entry's step; press order: 'gold',
+ *  'size' (clicks: its histogram and its views, below), 'pinch', 'tape'
  *  (clicks: direction, then 'persist'), 'confl'):
  *  'gold'     the size step's ratio-map gold alone (drawGoldFill): as of
  *             each candle, the levels where the aVWAPs are heavier than
- *             average; no blue, no histogram. A click on it: the flat
- *             version (Z.goldView 'flat'), the gold zone as one smooth, even,
- *             faint band for a background; again, back.
+ *             average; no blue, no histogram. Opens on the flat version
+ *             (the gold zone as one smooth, even, faint band for a
+ *             background); a click (Z.goldView 'detail'): the detailed gold
+ *             levels; again, back.
  *  'osc'      (out of the cycle, code kept) gold-zone oscillation (_oscData, _drawOsc): the size step's
  *             gold zone (goldZone: the ratio-gold run around its POC, on
  *             ZM_OSC_LW-wide levels) as of each candle, as a faint band; each
@@ -91,7 +92,12 @@
  * A further press removes it.
  */
 import { fanDensity, drawAvwapFan, pinchPair } from './avwap_density.js';
-import { zoneAngleRgb, strokeAngledAvwap } from './avwap_knots.js';
+import { strokeAngledAvwap } from './avwap_knots.js';
+// The pinch step's two colors (no grades): rising teal, falling red — for
+// its clouds, its bands and its anchors' lines alike.
+const ZM_PINCH_UP_RGB = '38,166,154', ZM_PINCH_DN_RGB = '239,83,80';
+const pinchRgb = sl => (sl >= 0 ? ZM_PINCH_UP_RGB : ZM_PINCH_DN_RGB);
+const pinchLineColor = sl => ({ rgb: pinchRgb(sl), k: 1 });
 
 const ZM_ORANGE      = '255,127,0';
 const ZM_INDIGO      = '116,72,255';
@@ -153,6 +159,7 @@ const ZM_LABEL       = 'rgba(220,220,220,0.85)';
 const ZM_OSC_LW       = 1;
 const ZM_OSC_WIN      = 60;            // …its numbers over the last this many candles…
 const ZM_GOLD_FLAT_ALPHA = 0.14;       // the gold step's flat (background) band: one even fill
+const ZM_GOLD_FLAT_EMA   = 0.25;       // …its edges smoothed by this EMA weight (causal; lower = smoother, more lag)
 const ZM_OSC_BAND_ALPHA = 0.2;         // …the zone drawn as a faint gold band…
 const ZM_OSC_EXC      = 'rgba(236,232,222,0.5)';   // …each leg's furthest point a dotted off-white line…
 const ZM_OSC_EXC_MIN  = 0.25;          // …from this many ATR away…
@@ -1167,12 +1174,11 @@ export class ZoneMapPrimitive {
   /** The pinch step: the gold of two fans — the anchor's, and its pinch
    * partner's (avwap_density.js pinchPair: anchored at a low, the highest
    * high since; at a high, the lowest low since; moving with new extremes) —
-   * each candle as of that candle, every run of gold tinted by its heavy
-   * aVWAPs' angle (drawGoldFill with zoneAngleRgb: bearish red → magenta,
-   * ranging grey, bullish teal → neon, on the slow aVWAPs' own scale), and
-   * both anchors' own aVWAPs over it, colored by angle on the lines' ramp
-   * (angleColor; ZM_PINCH_BASE_*). Clicks on a cloud step its view (see
-   * below: flat amber bands → bands colored by angle → orange detail). Z.side:
+   * each candle as of that candle, every run of gold teal where its heavy
+   * aVWAPs are rising, red where falling (pinchRgb: two colors, no grades),
+   * and both anchors' own aVWAPs over it, teal / red the same way
+   * (ZM_PINCH_BASE_*). Clicks on a cloud step its view (see below: flat
+   * amber bands → bands teal / red → orange detail). Z.side:
    * which end the anchor is. */
   _drawPinch(target, e, Z) {
     if (!(Z.top > Z.a) || !e._highs) return;
@@ -1187,7 +1193,7 @@ export class ZoneMapPrimitive {
     // 'amber' each fan's gold zone as the gold-zone step draws it (the run of
     // gold levels around its most gold one, each candle as of that candle) as
     // a flat amber band, so where the two overlap reads brighter → 'band'
-    // those bands colored by their heavy aVWAPs' angle (zoneAngleRgb) →
+    // those bands teal / red by whether their heavy aVWAPs rise or fall →
     // 'orange' the detailed clouds (every gold level, by its strength) in
     // plain orange, the overlap brighter.
     const view = Z.pinchView ?? null;
@@ -1203,7 +1209,7 @@ export class ZoneMapPrimitive {
             const ya = this._series.priceToCoordinate(z.hi), yb = this._series.priceToCoordinate(z.lo);
             if (ya == null || yb == null) continue;
             const sl = view === 'band' ? this._bandSlope(e, a, t, z) : null;
-            ctx.fillStyle = sl != null ? `rgba(${zoneAngleRgb(sl)},${ZM_PINCH_BAND_ALPHA})` : `rgba(${ZM_SIZE_RGB},${ZM_OSC_BAND_ALPHA})`;
+            ctx.fillStyle = sl != null ? `rgba(${pinchRgb(sl)},${ZM_PINCH_BAND_ALPHA})` : `rgba(${ZM_SIZE_RGB},${ZM_OSC_BAND_ALPHA})`;
             ctx.fillRect(x - half, ya, half * 2, Math.max(1, yb - ya));
           }
         });
@@ -1211,16 +1217,16 @@ export class ZoneMapPrimitive {
         for (const a of fans) this.drawGoldFill(ctx, e, a, Z.top, null, ZM_PINCH_ORANGE);
       } else {
         ctx.globalAlpha = ZM_PINCH_FILL_ALPHA;
-        for (const a of fans) this.drawGoldFill(ctx, e, a, Z.top, zoneAngleRgb);
+        for (const a of fans) this.drawGoldFill(ctx, e, a, Z.top, pinchRgb);
         ctx.globalAlpha = 1;
       }
-      for (const c of [Z.a, partner]) if (c < Z.top) strokeAngledAvwap(ctx, this._chart, this._series, e, c, from, to, ZM_PINCH_BASE_ALPHA, ZM_PINCH_BASE_W);
+      for (const c of [Z.a, partner]) if (c < Z.top) strokeAngledAvwap(ctx, this._chart, this._series, e, c, from, to, ZM_PINCH_BASE_ALPHA, ZM_PINCH_BASE_W, pinchLineColor);
       ctx.restore();
     });
   }
 
-  /** The gold step: the ratio map's gold alone (drawGoldFill), or — a click
-   * (Z.goldView 'flat') — the flat version for a background: the gold zone
+  /** The gold step: opens on the flat version, for a background, or — a
+   * click (Z.goldView 'detail') — the ratio map's gold alone (drawGoldFill). The flat one: the gold zone
    * (the run of gold levels around the most gold one, as of each candle, as
    * _oscData finds it) as one smooth, even, faint band with no levels and no
    * columns, so other indicators read over it. */
@@ -1229,13 +1235,26 @@ export class ZoneMapPrimitive {
     if (!range) return;
     this._pinchGeos.push({ id: Z.id, fans: [{ a: Z.a, top: Z.top, rows: this._sizeRows(e, Z.a, Z.top) }] });
     target.useMediaCoordinateSpace(({ context: ctx }) => {
-      if (Z.goldView !== 'flat') { this.drawGoldFill(ctx, e, Z.a, Z.top); return; }
+      if (Z.goldView === 'detail') { this.drawGoldFill(ctx, e, Z.a, Z.top); return; }
       const O = this._oscData(e, { id: `${Z.id}|gold`, a: Z.a, top: Z.top });
       const from = Math.max(Z.a, Math.floor(range.from) - 1), to = Math.min(Z.top, Math.ceil(range.to) + 1);
+      // Its edges smoothed causally (an EMA over the bars so far, from the
+      // anchor on, restarting after a gap): the raw edges step by whole
+      // levels and flicker as a level crosses the gold threshold —
+      // quantization, not information. Nothing uses later bars.
+      const sm = [];
+      let hi = null, lo = null;
+      for (let t = Z.a; t <= to; t++) {
+        const z = O.zones[t - Z.a];
+        if (!z) { hi = lo = null; sm.push(null); continue; }
+        hi = hi == null ? z.hi : hi + ZM_GOLD_FLAT_EMA * (z.hi - hi);
+        lo = lo == null ? z.lo : lo + ZM_GOLD_FLAT_EMA * (z.lo - lo);
+        sm.push({ hi, lo });
+      }
       const runs = [];
       let run = null;
       for (let t = from; t <= to; t++) {
-        const z = O.zones[t - Z.a], x = ts.logicalToCoordinate(t);
+        const z = sm[t - Z.a], x = ts.logicalToCoordinate(t);
         const ya = z && x != null ? this._series.priceToCoordinate(z.hi) : null, yb = z && x != null ? this._series.priceToCoordinate(z.lo) : null;
         if (ya == null || yb == null) { run = null; continue; }
         if (!run) runs.push(run = []);
