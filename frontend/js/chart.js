@@ -391,7 +391,7 @@ function _candleBodyWidth(barSpacing, pr) {
 // kept (scaling, crosshair, hit tests) but drawn transparent.
 export const CANDLE_STYLES = [
   { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
-  { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded" },
+  { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: profiles over time (each day's modelled path played out across its slot, open at the left, close at the right, shaded back to its cost basis by its own volume profile) → its faded view → the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded → candle profiles (each candle as its own estimated volume profile over its range, from its OHLC and cost basis) → candle profiles, faded" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level, sized by the day's volume — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
   { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: OHLC bars (a stick from high to low, a tick left at the open and right at the close) → hollow candles (up days a see-through fill, down days an outline) → a close line over faint high–low sticks → an OHLC path (one connected line: each day open → its nearer extreme → the other → close, thicker on heavy volume) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average) → the wave with its cost-basis dot (up days' dots filled, down days' rings) → the cost-basis diamonds (up days a see-through fill, down days an outline)." },
   { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: lines (the default — thin grey high / low curves, the cost-basis line in faded volume orange, thicker on heavier days, and a ring at each close, teal / red by control, no cloud; ring strength and size by volume) → stems (no grey curves: each day's wick a teal / red line straight up and down from its ring, and the cost-basis line running through every wick; all at one strength, volume in the ring size only) → pins (no ribbon at all: each day a thin wick high to low, a thick stroke from its close to its cost basis, and a filled dot at the close — one size for every day — all teal / red, stronger on heavier days) → plain (grey glow, a faint white line through the closes, dots sized by volume, teal / red by close vs cost basis, and at each close a white circle reaching its cost basis) → zones (a range-trading picture: the glow's upper half a teal overbought zone, its lower half a red oversold zone; the inner close–cost-basis ribbon and the dots in the color of the zone the close leans into, grey at mid-range; dot size by volume)" },
@@ -415,17 +415,77 @@ const NORMAL_SET = [
   { style: 'terr',     faint: true,  label: 'new territory, faded' },
 ];
 const NORMAL_VIEW_KEY = 'chartNormalView';
-// The Cost basis style's click views: the fish ('tri') and the diamonds
-// ('ctri', drawn as its own style internally), each plain or faded.
+// The Cost basis style's click views: profiles over time ('vpt', the first),
+// the fish ('tri'), the diamonds ('ctri') and the candle profiles ('vpc')
+// — the others drawn as their own styles internally — each plain or faded.
 const COST_STYLES = [
+  { id: 'vpt',      label: 'Profiles over time', desc: "The candle profile's model played out in time across each candle's slot: the open at the left edge, the close at the right, a line through the modelled path whose speed and thickness follow where the volume traded — slow and thick where the day did its business, quick and thin through rejected wick tips, flat full-thickness stubs for the open and close auctions; one shape that swells where the profile puts volume (thickest at the most-traded prices), swinging around its cost basis — the space between the path and the day's average traded price shaded, so the shading's straight edge is the cost basis" },
+  { id: 'vpc',      label: 'Candle profiles', desc: "Each candle as its own estimated volume distribution over its high–low range: where the day's volume most likely traded, modelled from its OHLCV — the bar's path (weighted by how often each price was passed, wick tips thinning out), auction volume at the open and close, and its volume-weighted average held exactly at the cost basis, drawn as a soft symmetric distribution around the candle's centre — wider on heavier-volume days, one even fill whose width alone means volume, the body (open to close) a lighter tone of it, its peak (point of control) a solid line; the wicks weighted as round trips that thin out at their tips; teal / red by the day" },
   { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the wick a line, the body two triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level); teal on an up day, red on a down day" },
 ];
 const COST_SET = [
+  { style: 'vpt',  faint: false, label: 'profiles over time' },
+  { style: 'vpt',  faint: true,  label: 'profiles over time, faded' },
   { style: 'tri',  faint: false, label: 'fish' },
   { style: 'tri',  faint: true,  label: 'fish, faded' },
   { style: 'ctri', faint: false, label: 'diamonds' },
   { style: 'ctri', faint: true,  label: 'diamonds, faded' },
+  { style: 'vpc',  faint: false, label: 'candle profiles' },
+  { style: 'vpc',  faint: true,  label: 'candle profiles, faded' },
 ];
+// Profiles over time ('vpt'): the candle profile's own model unfolded across
+// the slot as one shape in time — left edge the open, right edge the close,
+// following the modelled path (open → the nearer extreme → the other →
+// close). Everything the profile says is in that one shape:
+//   volume at price — the shape swells where the profile is heavy and thins
+//     to a hairline at the wick tips (its thickness the profile's weight per
+//     pass), and it moves through each price as slowly as that volume asks
+//     on a U-shaped intraday clock (VPT_U: heavy open, quiet midday, heaviest
+//     close) — lingering where the day did its business;
+//   the auctions — flat, full-thickness stubs at the open and close;
+//   the cost basis — the day's average traded price, the distribution's
+//     balance point (not its most-traded price: that's where the shape is
+//     thickest) — the axis the shape swings around: the space between the
+//     path and the cost basis is shaded by the day's own volume profile —
+//     brightest at its most-traded prices, faint where trading was thin —
+//     a volume profile played out over the day, clipped exactly to the path.
+// Collapsed sideways, it adds up to the candle profile.
+const VPT_U = [0.55, 1.6, 0.5];   // volume rate: midday floor, + (2t − 1)² × this, + t × this (the close heavier)
+const VPT_THICK = [1, 7, 0.45];   // the shape's full thickness: at least, at most, else this share of the slot (× the day's volume, as VPC_VOL)
+const VPT_ALPHA = 0.8;            // the shape's strength (one even tone)
+const VPT_FILL_ALPHA = 0.42;     // the balance fill between the path and the cost basis, at the profile's heaviest prices
+const VPT_CORNER = 9;             // the fill's corners at the open and close ends rounded this much (px)
+const VPT_FILL_FLOOR = 0.12;      // the fill at the thinnest-traded prices, as a share of its strength at the profile's peak
+// Candle profiles ('vpc'): each candle drawn as its own estimated volume
+// distribution over its high–low range, in VPC_BINS_PX-tall bins (VPC_BINS
+// at most). Daily bars don't say where in the range the volume traded, so
+// it's modelled from the OHLCV with no shape knobs:
+//   1. the path (open → the nearer extreme → the other → close, as on the
+//      tape): each price weighted by how many legs pass it — a wick a round
+//      trip, two passes — thinning to nothing toward each extreme (VPC_TIP),
+//      where price only touched and turned;
+//   2. the auctions: fixed shares of the day's volume at the open and the
+//      close prices (VPC_AUCT_*), the close the most-traded single print;
+//   3. the cost basis as a constraint: the path's share tilted (the least
+//      change, an exponential reweighting) until the whole distribution's
+//      volume-weighted average equals (H + L + C) / 3 — the price the bar
+//      feeds every aVWAP — so candles and aVWAPs agree.
+// Drawn mirrored about the candle's centre (a violin): the widest VPC_W of
+// the slot × the day's volume against its 50-bar average (VPC_VOL_*), a soft
+// fill with no outline — the body (open to close) a lighter tone of it — the
+// peak (its point of control) a solid line; teal / red by the day.
+const VPC_BINS_PX = 2;
+const VPC_BINS = 24;
+const VPC_AUCT_OPEN = 0.04;      // the share of the day's volume traded at the open price (the opening auction and first prints) …
+const VPC_AUCT_CLOSE = 0.08;     // … and at the close (the closing auction — commonly 5–10% of a US stock's day)
+const VPC_AUCT_SD = 0.03;        // each spread over a narrow band, this share of the range (at least one bin)
+const VPC_W = 0.9;
+const VPC_VOL = [0.35, 1];      // the widest bin's width (× VPC_W): quiet → heavy …
+const VPC_VOL_LO = 0.5, VPC_VOL_HI = 2;   // … over this relative volume
+const VPC_ALPHA = 0.45;          // the distribution's fill, one strength (no outline) …
+const VPC_BODY_TONE = 0.14;      // … its body, open to close, lifted this much toward white (black on the light theme)
+const VPC_TIP = 0.15;            // the path's weight tapers to nothing over this share of the range at each extreme
+const VPC_POC_ALPHA = 1;
 // The Monochrome style's click views (a click on a candle steps them).
 const MONO_SET = [
   { view: 'ohlc',   label: 'OHLC bars' },
@@ -754,6 +814,14 @@ class CandleStylePrimitive {
       else this._drawTriangles(target, bars, from, to, ts, series, spacing);
       return;
     }
+    if (cm._candleStyle === 'vpt') {
+      this._drawProfilesOverTime(target, bars, from, to, ts, series, spacing, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; });
+      return;
+    }
+    if (cm._candleStyle === 'vpc') {
+      this._drawCandleProfiles(target, bars, from, to, ts, series, spacing, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; });
+      return;
+    }
     if (cm._candleStyle === 'terr' || cm._candleStyle === 'ctri') {
       this._drawPlainPlus(target, bars, from, to, ts, series, spacing, cm._candleStyle, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; });
       return;
@@ -829,6 +897,268 @@ CandleStylePrimitive.prototype._drawWaveDots = function (target, bars, from, to,
       ctx.beginPath(); ctx.arc(x - spacing / 2 + t * spacing, yT, rOf(i), 0, Math.PI * 2);
       if (hollowDown && !up) { ctx.strokeStyle = color; ctx.lineWidth = 1.25; ctx.stroke(); } else { ctx.fillStyle = color; ctx.fill(); }
     }
+  });
+};
+
+/** The candle-profile model (see VPC_*): bar b's estimated volume over nb
+ *  price bins — d (sums to 1), its peak kPoc — and, for the time view, the
+ *  path's legs and its per-price weight (tilt lam over normaliser Z). */
+function _vpcModel(b, nb) {
+  const R = b.high - b.low;
+  // The path's legs (open → nearer extreme → other → close), as prices.
+  const hiFirst = b.high - b.open < b.open - b.low || (b.high - b.open === b.open - b.low && b.close < b.open);
+  const legs = hiFirst ? [[b.open, b.high], [b.high, b.low], [b.low, b.close]] : [[b.open, b.low], [b.low, b.high], [b.high, b.close]];
+  const cb = (b.high + b.low + b.close) / 3;
+  // 1. The path: how much of the day's trading passed each price — the
+  //    share of each bin every leg covers (a wick a round trip, two
+  //    passes), thinning to nothing toward each extreme (VPC_TIP), where
+  //    price only touched and turned.
+  const path = new Array(nb).fill(0), mids = new Array(nb);
+  for (let k = 0; k < nb; k++) {
+    const lo = b.low + R * k / nb, hi = b.low + R * (k + 1) / nb, mid = (lo + hi) / 2;
+    mids[k] = mid;
+    for (const [p, q] of legs) {
+      const a = Math.min(p, q), c = Math.max(p, q);
+      path[k] += Math.max(0, Math.min(hi, c) - Math.max(lo, a)) / (hi - lo);
+    }
+    const tip = Math.min(mid - b.low, b.high - mid) / (R * VPC_TIP);
+    path[k] *= Math.min(1, Math.max(0, tip)) ** 0.75;
+  }
+  // 2. The auctions: a fixed share of the day's volume trades at the open
+  //    and, the most of any single price, at the close (VPC_AUCT_*) —
+  //    placed at those prices, split between the two nearest bins.
+  const auct = new Array(nb).fill(0);
+  // (each over a narrow band, VPC_AUCT_SD of the range: the last and
+  // first minutes trade near those prices, not at one exact tick)
+  const asd = Math.max(R / nb, R * VPC_AUCT_SD);
+  const put = (p, w) => {
+    let t = 0; const g = mids.map(mid => { const v = Math.exp(-0.5 * ((mid - p) / asd) ** 2); t += v; return v; });
+    for (let k = 0; k < nb; k++) auct[k] += w * g[k] / (t || 1);
+  };
+  put(b.open, VPC_AUCT_OPEN); put(b.close, VPC_AUCT_CLOSE);
+  // 3. The cost basis: the whole distribution's volume-weighted average
+  //    must equal (H + L + C) / 3 — the price this bar feeds every aVWAP.
+  //    The path's share is tilted (the least change that does it: an
+  //    exponential reweighting) until it does; no shape is chosen.
+  const aw = VPC_AUCT_OPEN + VPC_AUCT_CLOSE, pw = 1 - aw;
+  const lim = (mids[1] ?? mids[0]), limHi = (mids[nb - 2] ?? mids[nb - 1]);
+  const target = Math.max(lim, Math.min(limHi, (cb - VPC_AUCT_OPEN * b.open - VPC_AUCT_CLOSE * b.close) / pw));
+  const tilted = lam => {
+    let sw = 0, sm = 0;
+    const w = path.map((v, k) => { const x = v * Math.exp(lam * (mids[k] - cb) / R); sw += x; sm += x * mids[k]; return x; });
+    return { w, sw, lam, mean: sw > 0 ? sm / sw : cb };
+  };
+  let lo = -60, hi = 60, T = tilted(0);
+  for (let it = 0; it < 40 && Math.abs(T.mean - target) > R * 1e-4; it++) {
+    const lam = (lo + hi) / 2; T = tilted(lam);
+    if (T.mean < target) lo = lam; else hi = lam;
+  }
+  const d = new Array(nb);
+  let m = 0, kPoc = 0;
+  for (let k = 0; k < nb; k++) {
+    d[k] = pw * T.w[k] / (T.sw || 1) + auct[k];
+    if (d[k] > m) { m = d[k]; kPoc = k; }
+  }
+  return { R, cb, legs, mids, d, m, kPoc, lam: T.lam, Z: T.sw || 1, pw };
+}
+
+/** Profiles over time (COST_SET 'vpt'): the candle-profile model unfolded in time — see VPT_*. */
+CandleStylePrimitive.prototype._drawProfilesOverTime = function (target, bars, from, to, ts, series, spacing, volR) {
+  // Volume clock: the U-shaped rate u(t) and its running share V(t), inverted on a grid.
+  const G = 96, u = t => VPT_U[0] + VPT_U[1] * (2 * t - 1) ** 2 + VPT_U[2] * t;
+  const Vg = new Float64Array(G + 1);
+  for (let j = 1; j <= G; j++) Vg[j] = Vg[j - 1] + u((j - 0.5) / G);
+  for (let j = 1; j <= G; j++) Vg[j] /= Vg[G];
+  const tOf = c => {   // the time by which share c of the day's volume had traded
+    if (c <= 0) return 0; if (c >= 1) return 1;
+    let lo = 0, hi = G;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (Vg[mid] < c) lo = mid; else hi = mid; }
+    return (lo + (c - Vg[lo]) / ((Vg[hi] - Vg[lo]) || 1)) / G;
+  };
+  // The shape drawn opaque on one layer and faded whole (no beading where
+  // strokes overlap); under it, each day's balance fill — the space between
+  // the path and its cost basis — whose straight edge is the cost basis.
+  const fills = [];
+  target.useBitmapCoordinateSpace(({ context, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+    const layer = key => {
+      const c = this[key] && this[key].width === bitmapSize.width && this[key].height === bitmapSize.height
+        ? this[key] : (this[key] = Object.assign(document.createElement('canvas'), { width: bitmapSize.width, height: bitmapSize.height }));
+      const x = c.getContext('2d');
+      x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); x.scale(hr, vr);
+      x.lineCap = 'round'; x.lineJoin = 'round';
+      return [c, x];
+    };
+    const [cvS, S] = layer('_vptLayer');
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (b?.open == null) continue;
+      const x = ts.logicalToCoordinate(i);
+      const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+      if (x == null || yH == null || yL == null) continue;
+      const { fill, edge } = _shapeColors(b);
+      const color = fill ?? edge;
+      if (!color) continue;
+      const W = spacing * VPC_W, x0 = x - W / 2, R = b.high - b.low;
+      const g = Math.max(0, Math.min(1, (volR(i) - VPC_VOL_LO) / (VPC_VOL_HI - VPC_VOL_LO)));
+      const thick = Math.min(VPT_THICK[1], Math.max(VPT_THICK[0], spacing * VPT_THICK[2])) * (VPC_VOL[0] + (VPC_VOL[1] - VPC_VOL[0]) * g);
+      S.strokeStyle = color;
+      const Y = p => series.priceToCoordinate(p);
+      if (!(R > 0) || yL - yH < 2) {   // no range: a flat bar through the day
+        S.lineWidth = thick; S.beginPath(); S.moveTo(x0, Y(b.close)); S.lineTo(x0 + W, Y(b.close)); S.stroke();
+        continue;
+      }
+      const nb = Math.max(3, Math.min(VPC_BINS, Math.round((yL - yH) / VPC_BINS_PX)));
+      const M = _vpcModel(b, nb);
+      // The profile's weight per unit of price, per pass: the shape's
+      // thickness — swelling where the day's volume sat, thin at wick tips.
+      const f = p => Math.min(1, Math.max(0, Math.min(p - b.low, b.high - p) / (R * VPC_TIP))) ** 0.75
+        * Math.exp(M.lam * (p - M.cb) / R) * M.pw / (M.Z * (R / nb));
+      let fMax = 0;
+      for (let k = 0; k <= 64; k++) fMax = Math.max(fMax, f(b.low + R * k / 64));
+      // Walk the legs in small price steps, adding up the volume traded.
+      const pts = [[b.open, 0, 1]];   // [price, volume so far, thickness 0–1]
+      let c = VPC_AUCT_OPEN;
+      pts.push([b.open, c, 1]);   // the opening auction: time passes, price holds, heavy
+      const total = M.legs.reduce((a, [p, q]) => a + Math.abs(q - p), 0);
+      const steps = Math.max(12, Math.min(160, Math.round(total / R * (yL - yH) / 1.5)));
+      for (const [p, q] of M.legs) {
+        const n = Math.max(2, Math.round(steps * Math.abs(q - p) / total));
+        for (let j = 1; j <= n; j++) {
+          const a = p + (q - p) * (j - 1) / n, z = p + (q - p) * j / n, fm = f((a + z) / 2);
+          c += fm * Math.abs(z - a);
+          pts.push([z, c, fm / (fMax || 1)]);
+        }
+      }
+      const cEnd = c + VPC_AUCT_CLOSE;
+      pts.push([b.close, cEnd, 1]);   // the closing auction, the heaviest print
+      let poly = [];
+      for (let j = 1; j < pts.length; j++) {
+        const [p0, c0] = pts[j - 1], [p1, c1, w] = pts[j];
+        const t0 = tOf(c0 / cEnd), t1 = tOf(c1 / cEnd);
+        const y0 = Y(p0), y1 = Y(p1);
+        if (y0 != null && y1 != null) { if (!poly.length) poly.push([x0 + W * t0, y0]); poly.push([x0 + W * t1, y1]); }
+        if (y0 == null || y1 == null) continue;
+        S.lineWidth = VPT_THICK[0] * 0.5 + thick * w;
+        S.beginPath(); S.moveTo(x0 + W * t0, y0); S.lineTo(x0 + W * t1, y1); S.stroke();
+      }
+      const yc = Y(M.cb);
+      if (yc != null && poly.length > 1) {
+        fills.push([poly, yc, color, M.d, yL, yH, nb]);
+      }
+    }
+    context.save();
+    // The balance fills: the space between the path and the cost basis —
+    // clipped exactly to the path, so it meets the line with no gap — shaded
+    // by the day's own volume profile: brightest at the prices the profile
+    // says were traded most (usually around the cost basis), fading where
+    // trading was thin. A volume profile, played out over the day.
+    for (const [poly, yc, col, d, yL, yH, nb] of fills) {
+      const m = col.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (!m) continue;
+      const rgb = `${m[1]},${m[2]},${m[3]}`, a0 = m[4] != null ? +m[4] : 1;
+      const sm = d.map((v, k) => (d[Math.max(0, k - 1)] + 2 * v + d[Math.min(nb - 1, k + 1)]) / 4);
+      const dMax = Math.max(...sm) || 1, bh = (yL - yH) / nb;
+      const gr = context.createLinearGradient(0, yL * vr, 0, yH * vr);
+      for (let k = 0; k < nb; k++) {
+        const a = VPT_FILL_ALPHA * a0 * (VPT_FILL_FLOOR + (1 - VPT_FILL_FLOOR) * sm[k] / dMax);
+        gr.addColorStop((k + 0.5) / nb, `rgba(${rgb},${a.toFixed(3)})`);
+      }
+      context.fillStyle = gr;
+      // The four corners at the open and close ends rounded (VPT_CORNER px,
+      // less on a short side): the walls bend into the path and the edge.
+      const n = poly.length, xa = poly[0][0], xb = poly[n - 1][0], ya = poly[0][1], yb = poly[n - 1][1];
+      const ra = Math.min(VPT_CORNER, Math.abs(ya - yc) / 2, (xb - xa) / 3), rb = Math.min(VPT_CORNER, Math.abs(yb - yc) / 2, (xb - xa) / 3);
+      const sa = Math.sign(ya - yc) || 1, sb = Math.sign(yb - yc) || 1;
+      let i0 = 1; while (i0 < n - 1 && poly[i0][0] < xa + ra) i0++;
+      let i1 = n - 2; while (i1 > i0 && poly[i1][0] > xb - rb) i1--;
+      const X = v => v * hr, Yv = v => v * vr;
+      context.beginPath();
+      context.moveTo(X(xa + ra), Yv(yc));
+      context.quadraticCurveTo(X(xa), Yv(yc), X(xa), Yv(yc + sa * ra));      // edge → wall
+      context.lineTo(X(xa), Yv(ya - sa * ra));
+      context.quadraticCurveTo(X(xa), Yv(ya), X(poly[i0][0]), Yv(poly[i0][1]));   // wall → path
+      for (let k = i0 + 1; k <= i1; k++) context.lineTo(X(poly[k][0]), Yv(poly[k][1]));
+      context.quadraticCurveTo(X(xb), Yv(yb), X(xb), Yv(yb - sb * rb));      // path → wall
+      context.lineTo(X(xb), Yv(yc + sb * rb));
+      context.quadraticCurveTo(X(xb), Yv(yc), X(xb - rb), Yv(yc));          // wall → edge
+      context.closePath(); context.fill();
+    }
+    context.globalAlpha = VPT_ALPHA; context.drawImage(cvS, 0, 0);
+    context.restore();
+  });
+};
+
+/** Candle profiles (COST_SET 'vpc'): each candle its own estimated volume profile — see VPC_*. */
+CandleStylePrimitive.prototype._drawCandleProfiles = function (target, bars, from, to, ts, series, spacing, volR) {
+  target.useMediaCoordinateSpace(({ context: ctx }) => {
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (b?.open == null) continue;
+      const x = ts.logicalToCoordinate(i);
+      const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+      if (x == null || yH == null || yL == null) continue;
+      const { fill, edge } = _shapeColors(b);
+      const color = fill ?? edge;
+      if (!color) continue;
+      const R = b.high - b.low;
+      const g = Math.max(0, Math.min(1, (volR(i) - VPC_VOL_LO) / (VPC_VOL_HI - VPC_VOL_LO)));
+      const wMax = Math.max(1, spacing * VPC_W * (VPC_VOL[0] + (VPC_VOL[1] - VPC_VOL[0]) * g));
+      ctx.fillStyle = color;
+      if (!(R > 0) || yL - yH < 2) {   // no range: one bin
+        ctx.globalAlpha = VPC_POC_ALPHA; ctx.fillRect(x - wMax / 2, Math.min(yH, yL) - 0.5, wMax, 1);
+        continue;
+      }
+      const nb = Math.max(3, Math.min(VPC_BINS, Math.round((yL - yH) / VPC_BINS_PX)));
+      const { d } = _vpcModel(b, nb);
+      let m = 0, kPoc = 0;
+      // A distribution, mirrored about the candle's centre: one smooth outline
+      // through the bins' half-widths (a violin), filled soft, its widest
+      // point — the point of control — a solid line across it.
+      // For the eye only: the widths eased with their neighbours (1-2-1) and
+      // traced as one curve through the bins' midpoints — no corners.
+      const sm = d.map((v, k) => (d[Math.max(0, k - 1)] + 2 * v + d[Math.min(nb - 1, k + 1)]) / 4);
+      const sMax = Math.max(...sm) || 1;
+      const bh = (yL - yH) / nb, half = k => Math.max(0.35, wMax * sm[k] / sMax / 2);
+      const side = dir => {   // a smooth run from the low end to the high end, on one side
+        const P = [[x, yL]];
+        for (let k = 0; k < nb; k++) P.push([x + dir * half(k), yL - (k + 0.5) * bh]);
+        P.push([x, yH]);
+        return P;
+      };
+      const R1 = side(1), L1 = side(-1).reverse();
+      const trace = (P, first) => {
+        if (first) ctx.moveTo(P[0][0], P[0][1]); else ctx.lineTo(P[0][0], P[0][1]);
+        for (let k = 1; k < P.length - 1; k++) {
+          const mx = (P[k][0] + P[k + 1][0]) / 2, my = (P[k][1] + P[k + 1][1]) / 2;
+          ctx.quadraticCurveTo(P[k][0], P[k][1], mx, my);
+        }
+        ctx.lineTo(P[P.length - 1][0], P[P.length - 1][1]);
+      };
+      ctx.beginPath();
+      trace(R1, true);
+      trace(L1, false);
+      ctx.closePath();
+      // No outline: an open, floating estimate, one even strength — only its
+      // width means volume. The body (open to close) is a lighter tone of the
+      // same fill, not a denser one, so it marks the open and close without
+      // claiming more trading there.
+      const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+      ctx.save();
+      ctx.clip();
+      ctx.globalAlpha = VPC_ALPHA;
+      ctx.fillRect(x - wMax, yH - 1, wMax * 2, yL - yH + 2);
+      if (yO != null && yC != null) {
+        ctx.globalAlpha = VPC_BODY_TONE;
+        ctx.fillStyle = isDark() ? '#fff' : '#000';
+        ctx.fillRect(x - wMax, Math.min(yO, yC), wMax * 2, Math.max(1, Math.abs(yC - yO)));
+        ctx.fillStyle = color;
+      }
+      ctx.restore();
+      kPoc = sm.indexOf(sMax);
+      const yP = yL - (kPoc + 0.5) * bh, hp = half(kPoc);
+      ctx.globalAlpha = VPC_POC_ALPHA; ctx.fillRect(x - hp, yP - 0.5, hp * 2, 1);
+    }
+    ctx.globalAlpha = 1;
   });
 };
 
