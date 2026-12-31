@@ -158,7 +158,8 @@ const ZM_LABEL       = 'rgba(220,220,220,0.85)';
 // family's gold POC on levels of the size step's ZM_LEVEL_ATR[ZM_OSC_LW - 1] ATR width…
 const ZM_OSC_LW       = 1;
 const ZM_OSC_WIN      = 60;            // …its numbers over the last this many candles…
-const ZM_GOLD_FLAT_ALPHA = 0.14;       // the gold step's flat (background) band: one even fill
+const ZM_GOLD_FLAT_RGB   = '255,127,0';   // the gold step's flat band: volume orange (as the VP's) — it marks where the volume-weighted aVWAPs settle
+const ZM_GOLD_FLAT_ALPHA = 0.24;       // the gold step's flat (background) band: one even fill
 const ZM_GOLD_FLAT_EMA   = 0.25;       // …its edges smoothed by this EMA weight (causal; lower = smoother, more lag)
 const ZM_OSC_BAND_ALPHA = 0.2;         // …the zone drawn as a faint gold band…
 const ZM_OSC_EXC      = 'rgba(236,232,222,0.5)';   // …each leg's furthest point a dotted off-white line…
@@ -1261,7 +1262,7 @@ export class ZoneMapPrimitive {
         run.push([x, ya, yb]);
       }
       ctx.save();
-      ctx.fillStyle = `rgba(${ZM_SIZE_RGB},${ZM_GOLD_FLAT_ALPHA})`;
+      ctx.fillStyle = `rgba(${ZM_GOLD_FLAT_RGB},${ZM_GOLD_FLAT_ALPHA})`;
       for (const r of runs) {
         if (r.length < 2) continue;
         ctx.beginPath();

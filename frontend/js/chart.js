@@ -393,7 +393,7 @@ export const CANDLE_STYLES = [
   { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
   { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded → profiles over time (each day's modelled path played out across its slot, open at the left, close at the right, shaded back to its cost basis by its own volume profile) → its faded view → the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → candle profiles (each candle as its own estimated volume profile over its range, from its OHLC and cost basis) → candle profiles, faded" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level, sized by the day's volume — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
-  { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: OHLC bars (a stick from high to low, a tick left at the open and right at the close) → hollow candles (up days a see-through fill, down days an outline) → a close line over faint high–low sticks → an OHLC path (one connected line: each day open → its nearer extreme → the other → close, thicker on heavy volume) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average) → the wave with its cost-basis dot (up days' dots filled, down days' rings) → the cost-basis diamonds (up days a see-through fill, down days an outline) → modelled tape stream (Wave's modelled tape as one continuous grey ribbon, thick where the volume sat)." },
+  { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: OHLC bars (a stick from high to low, a tick left at the open and right at the close) → hollow candles (up days a see-through fill, down days an outline) → a close line over faint high–low sticks → an OHLC path (Wave's tape in one even grey: open → nearer extreme → a pause at the cost basis → the other → close) → pins (Ribbon's pins in grey: close ↔ cost basis, the dot filled above it, a ring below) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average) → the wave with its cost-basis dot (up days' dots filled, down days' rings) → the cost-basis diamonds (up days a see-through fill, down days an outline) → modelled tape stream (Wave's modelled tape as one continuous grey ribbon, thick where the volume sat) → its faded version, to sit under colored indicators." },
   { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: lines (the default — thin grey high / low curves, the cost-basis line in faded volume orange, thicker on heavier days, and a ring at each close, teal / red by control, no cloud; ring strength and size by volume) → stems (no grey curves: each day's wick a teal / red line straight up and down from its ring, and the cost-basis line running through every wick; all at one strength, volume in the ring size only) → pins (no ribbon at all: each day a thin wick high to low, a thick stroke from its close to its cost basis, and a filled dot at the close — one size for every day — all teal / red, stronger on heavier days) → plain (grey glow, a faint white line through the closes, dots sized by volume, teal / red by close vs cost basis, and at each close a white circle reaching its cost basis) → zones (a range-trading picture: the glow's upper half a teal overbought zone, its lower half a red oversold zone; the inner close–cost-basis ribbon and the dots in the color of the zone the close leans into, grey at mid-range; dot size by volume)" },
 ];
 const CANDLE_STYLE_IDS = CANDLE_STYLES.map(s => s.id);
@@ -494,22 +494,25 @@ const MONO_SET = [
   { view: 'hollow', label: 'hollow candles' },
   { view: 'line',   label: 'close line' },
   { view: 'path',   label: 'OHLC path' },
+  { view: 'pins',   label: 'pins — close ↔ cost basis, dot filled above it / a ring below' },
   { view: 'vol',    label: 'OHLCV bars' },
   { view: 'wave',   label: 'wave + cost-basis dot' },
   { view: 'diamond', label: 'cost-basis diamonds' },
   { view: 'stream', label: 'modelled tape stream' },
+  { view: 'stream', faint: true, label: 'modelled tape stream, faded' },
 ];
 const MONO_DARK  = '200,200,200';   // the one grey (dark theme)
 const MONO_LIGHT = '60,60,60';      // … light theme
 const MONO_ALPHA = 0.85;
-const MONO_DIAMOND_EDGE = 0.5;     // the cost-basis diamonds view: outline and wick strength
-const MONO_DIAMOND_FILL = 0.15;    // … and the up days' fill (was 0.3, as the hollow candles')
-const MONO_FILL_ALPHA = 0.35;      // hollow candles: the up days' fill (see-through, so colored indicators read through it)
+const MONO_DIAMOND_EDGE = 0.7;     // the cost-basis diamonds view: outline and wick strength (was 0.5: too dim and soft)
+const RIB5_MONO_RING = 1.5;      // Monochrome pins: a bearish dot's ring width (px)
+const MONO_STREAM_FAINT = 0.35;   // the faded modelled tape stream: its grey's strength (to sit under colored indicators)
+const MONO_DIAMOND_FILL = 0.17;    // … and the up days' fill
+const MONO_FILL_ALPHA = 0.3;       // hollow candles: the up days' fill (see-through, so colored indicators read through it)
 const MONO_TICK  = 0.38;            // OHLC ticks: share of the slot …
 const MONO_TICK_PX = [1.5, 7];      // … held here (px)
-const MONO_RANGE_ALPHA = 0.28;      // the close-line view's high–low sticks
+const MONO_RANGE_ALPHA = 0.5;       // the close-line view's high–low sticks (was 0.28: too faint)
 const MONO_LINE_W = 1.5;            // … and its line
-const MONO_PATH_W = [1, 2.5];       // the OHLC path: line width (px) by the day's volume, quiet → heavy
 const MONO_VOL_W  = [1, 3.5];       // OHLCV: stick width (px), quiet → heavy
 const MONO_VOL_ALPHA = [0.35, 1];   // … and strength
 const MONO_VOL_LO = 0.5, MONO_VOL_HI = 2;   // relative volume mapped onto those ranges
@@ -604,8 +607,7 @@ const TERR_CB_FAINT = 0.35;   // its strength while the candles are faded (a cli
 // 'ctri': the two body triangles' shared base, CTRI_BASE of the slot wide, on
 // the bar's (H + L + C) / 3.
 const CTRI_BASE    = 0.75;
-const CTRI_WICK_W  = 2.5;    // its wick line's width (px), and the body's border
-const CTRI_WICK_IN = 3;      // how far the wick runs into each tip (px), so it reads as attached
+const CTRI_WICK_W  = 1.5;    // its wick line's width (px), and the body's border (was 2.5: too blocky)
 // 'wave': one cubic per bar (_waveTurns), WAVE_SAMPLES points along it,
 // drawn as a thin line (WAVE_THIN of the slot, held to WAVE_THIN_PX) so the
 // curve's movement reads clearly.
@@ -784,10 +786,17 @@ class CandleStylePrimitive {
     }
     if (cm._candleStyle === 'mono') {
       const mv = MONO_SET[cm._monoView ?? 0].view;
-      if (mv === 'stream') {   // Wave's modelled tape as one ribbon, in the one grey
-        const g = `rgb(${isDark() ? MONO_DARK : MONO_LIGHT})`;
+      if (mv === 'pins') {   // Ribbon's pins view, in the one grey
+        const volR = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
+        this._drawRibbon2(target, bars, from, to, ts, series, { color: true, lines: true, pins: true, mono: isDark() ? MONO_DARK : MONO_LIGHT, volR });
+        return;
+      }
+      if (mv === 'stream' || mv === 'path') {   // Wave's modelled tape / its tape (the OHLC path), in the one even grey
+        const g = MONO_SET[cm._monoView ?? 0].faint ? `rgba(${isDark() ? MONO_DARK : MONO_LIGHT},${MONO_STREAM_FAINT})` : `rgb(${isDark() ? MONO_DARK : MONO_LIGHT})`;
         const grey = bars.map(b => (b?.open == null ? b : { ...b, color: g, borderColor: g, wickColor: g }));
-        this._drawModelTape(target, grey, from, to, ts, series, spacing, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; });
+        const vr = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
+        if (mv === 'stream') this._drawModelTape(target, grey, from, to, ts, series, spacing, vr);
+        else this._drawWaveLines(target, grey, from, to, ts, series, spacing, vr);
         return;
       }
       if (mv === 'wave' || mv === 'diamond') {   // the color styles' shapes, in the one grey: up days a see-through fill, down days an outline
@@ -1179,30 +1188,6 @@ CandleStylePrimitive.prototype._drawMono = function (target, bars, from, to, ts,
   target.useMediaCoordinateSpace(({ context: ctx }) => {
     const tick = Math.max(MONO_TICK_PX[0], Math.min(MONO_TICK_PX[1], spacing * MONO_TICK));
     const crisp = (x, w) => (Math.round(w) % 2 ? Math.round(x) + 0.5 : Math.round(x));   // sharp 1 px / 3 px lines
-    if (view === 'path') {   // one connected line: each bar open → nearer extreme → other extreme → close, across its slot
-      ctx.strokeStyle = col(MONO_ALPHA); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-      let prev = null;
-      for (let i = from; i <= to; i++) {
-        const b = bars[i];
-        if (b?.open == null) { prev = null; continue; }
-        const x = ts.logicalToCoordinate(i);
-        const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
-        const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
-        if (x == null || yH == null || yL == null || yO == null || yC == null) { prev = null; continue; }
-        const hiFirst = b.high - b.open < b.open - b.low || (b.high - b.open === b.open - b.low && b.close < b.open);
-        const [y1, y2] = hiFirst ? [yH, yL] : [yL, yH];
-        const h = spacing / 2 * 0.8;
-        const pts = [x - h, yO, x - h / 3, y1, x + h / 3, y2, x + h, yC];
-        const g = Math.max(0, Math.min(1, (volR(i) - MONO_VOL_LO) / (MONO_VOL_HI - MONO_VOL_LO)));
-        ctx.lineWidth = MONO_PATH_W[0] + (MONO_PATH_W[1] - MONO_PATH_W[0]) * g;
-        ctx.beginPath();
-        if (prev) { ctx.moveTo(prev[0], prev[1]); ctx.lineTo(pts[0], pts[1]); } else ctx.moveTo(pts[0], pts[1]);   // the overnight join
-        for (let k = 2; k < 8; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
-        ctx.stroke();
-        prev = [pts[6], pts[7]];
-      }
-      return;
-    }
     if (view === 'line') {   // faint high–low sticks, then one line through the closes
       ctx.strokeStyle = col(MONO_ALPHA * MONO_RANGE_ALPHA); ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1341,11 +1326,15 @@ CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to
     for (let i = from; i <= to; i++) {
       const b = bars[i];
       if (b?.open == null) continue;
-      const x = ts.logicalToCoordinate(i);
+      let x = ts.logicalToCoordinate(i);
       const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
       const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
       if (x == null || yH == null || yL == null || yO == null || yC == null) continue;
       if (kind === 'ctri') {   // wick line; body = triangles from the cost-basis base to the open and to the close
+        // The centre line on a device pixel's centre, so the wick and the tips
+        // render crisp rather than smeared across two pixel columns.
+        const dpr = window.devicePixelRatio || 1;
+        x = (Math.round(x * dpr - 0.5) + 0.5) / dpr;
         const yT = series.priceToCoordinate((b.high + b.low + b.close) / 3);
         if (yT == null) continue;
         const { fill, edge, wick } = _shapeColors(b);
@@ -1355,38 +1344,31 @@ CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to
         // close lie either side of the level, else the triangle to the farther
         // of them (the nearer one sits inside it).
         const above = Math.min(yO, yC, yT), below = Math.max(yO, yC, yT);
-        // The wick, around the shape: centred on the same x as the triangles'
-        // tips (not pixel-rounded, so it can't sit half a pixel off them) and
-        // run into each tip (CTRI_WICK_IN), so line and body always meet.
-        const wc = wick || edge || fill;
-        if (wc) {
-          ctx.fillStyle = wc;
-          const hi = Math.min(yH, yL), lo = Math.max(yH, yL), ov = CTRI_WICK_IN;
-          const ww = CTRI_WICK_W;
-          // Each a rounded-ended stroke: its outer end capped by a half-circle
-          // that ends exactly on the high / low (one path, filled once).
-          const r = ww / 2;
-          const wickTo = (yEnd, yIn) => {   // yEnd: the high / low; yIn: the end inside the tip
-            const d = yIn > yEnd ? 1 : -1, yc = yEnd + d * r;   // the cap's centre, r inside the extreme
-            ctx.beginPath();
-            if ((yIn - yc) * d > 0) ctx.rect(x - r, Math.min(yc, yIn), ww, Math.abs(yIn - yc));
-            ctx.moveTo(x + r, yc); ctx.arc(x, yc, r, 0, Math.PI * 2);
-            ctx.fill('nonzero');
-          };
-          if (above - hi > 0.5) wickTo(hi, Math.min(above + ov, below));
-          if (lo - below > 0.5) wickTo(lo, Math.max(below - ov, above));
+        // Wick and body outline as ONE path, stroked once (round caps and
+        // joins): the wick runs to the shape's tips and the outline starts
+        // there, so they meet at the same point, at the same width, and
+        // can't double up into a brighter seam where they overlap. Each wick
+        // stops a cap's radius short of the high / low so its rounded end
+        // lands exactly on the extreme.
+        const hi = Math.min(yH, yL), lo = Math.max(yH, yL), r = CTRI_WICK_W / 2;
+        const shape = () => {
+          ctx.moveTo(x - half, yT);
+          if (above < yT - 0.5) ctx.lineTo(x, above);
+          ctx.lineTo(x + half, yT);
+          if (below > yT + 0.5) ctx.lineTo(x, below);
+          ctx.closePath();
+        };
+        if (fill) { ctx.beginPath(); shape(); ctx.fillStyle = fill; ctx.fill(); }
+        const bc = edge || wick || fill;
+        if (bc) {
+          ctx.beginPath(); shape();
+          if (above - hi > r) { ctx.moveTo(x, above); ctx.lineTo(x, hi + r); }
+          if (lo - below > r) { ctx.moveTo(x, below); ctx.lineTo(x, lo - r); }
+          ctx.strokeStyle = bc; ctx.lineWidth = CTRI_WICK_W;
+          ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+          ctx.stroke();
+          ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
         }
-        ctx.beginPath();
-        ctx.moveTo(x - half, yT);
-        if (above < yT - 0.5) ctx.lineTo(x, above);
-        ctx.lineTo(x + half, yT);
-        if (below > yT + 0.5) ctx.lineTo(x, below);
-        ctx.closePath();
-        // Filled, then bordered at the wick's own width (round joins), so the
-        // body's outline and the line running out of its tips are one weight.
-        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-        const bc = edge || fill;
-        if (bc) { ctx.strokeStyle = bc; ctx.lineWidth = CTRI_WICK_W; ctx.lineJoin = 'round'; ctx.stroke(); ctx.lineJoin = 'miter'; }
         continue;
       }
       // terr: dim inside the previous bar's range, solid outside it.
@@ -1614,7 +1596,8 @@ CandleStylePrimitive.prototype._ribbonLines = function (ctx, pts, xs, S, sT, sC,
     const rr = Math.max(bw / 2 + RIB5_DOT_OVER, Math.min(RIB5_DOT_MAX, spacing * RIB5_DOT));   // one dot size for every bar
     for (const p of pts) {
       const w = RIB3_W_MIN + (1 - RIB3_W_MIN) * Math.pow(volLin(p), RIB3_W_EASE);
-      const col = `rgba(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB},${Math.min(1, 0.35 + 0.65 * w).toFixed(3)})`;
+      const bull = p.t - p.c >= 0;   // the close above the cost basis
+      const col = `rgba(${opts.mono ?? (bull ? RIB3_UP_RGB : RIB3_DN_RGB)},${Math.min(1, 0.35 + 0.65 * w).toFixed(3)})`;
       // one shape per bar — the wick, the body and the dot as one path filled
       // once (nonzero: overlaps join, never painted twice), so the lines run
       // right into the dot with no gap and no brighter join
@@ -1626,7 +1609,18 @@ CandleStylePrimitive.prototype._ribbonLines = function (ctx, pts, xs, S, sT, sC,
         ctx.moveTo(p.x + bw / 2, p.t); ctx.arc(p.x, p.t, bw / 2, 0, Math.PI * 2);   // …its cost-basis end rounded
       }
       ctx.moveTo(p.x + rr, p.c); ctx.arc(p.x, p.c, rr, 0, Math.PI * 2);  // the dot
+      // Monochrome: no color to tell the side, so a bearish dot (close below
+      // the cost basis) is a ring — its inside clipped out of the one shape
+      const ring = opts.mono && !bull && rr - RIB5_MONO_RING > 0.5;
+      if (ring) {
+        ctx.save();
+        const hole = new Path2D();
+        hole.rect(p.x - rr - 2, p.h - 2, 2 * rr + 4, p.l - p.h + 4);
+        hole.moveTo(p.x + rr - RIB5_MONO_RING, p.c); hole.arc(p.x, p.c, rr - RIB5_MONO_RING, 0, Math.PI * 2);
+        ctx.clip(hole, 'evenodd');
+      }
       ctx.fillStyle = col; ctx.fill('nonzero');
+      if (ring) ctx.restore();
     }
     return;
   }
