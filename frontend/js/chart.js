@@ -391,9 +391,9 @@ function _candleBodyWidth(barSpacing, pr) {
 // kept (scaling, crosshair, hit tests) but drawn transparent.
 export const CANDLE_STYLES = [
   { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
-  { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: profiles over time (each day's modelled path played out across its slot, open at the left, close at the right, shaded back to its cost basis by its own volume profile) → its faded view → the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded → candle profiles (each candle as its own estimated volume profile over its range, from its OHLC and cost basis) → candle profiles, faded" },
+  { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded → profiles over time (each day's modelled path played out across its slot, open at the left, close at the right, shaded back to its cost basis by its own volume profile) → its faded view → the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → candle profiles (each candle as its own estimated volume profile over its range, from its OHLC and cost basis) → candle profiles, faded" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level, sized by the day's volume — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
-  { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: OHLC bars (a stick from high to low, a tick left at the open and right at the close) → hollow candles (up days a see-through fill, down days an outline) → a close line over faint high–low sticks → an OHLC path (one connected line: each day open → its nearer extreme → the other → close, thicker on heavy volume) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average) → the wave with its cost-basis dot (up days' dots filled, down days' rings) → the cost-basis diamonds (up days a see-through fill, down days an outline)." },
+  { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: OHLC bars (a stick from high to low, a tick left at the open and right at the close) → hollow candles (up days a see-through fill, down days an outline) → a close line over faint high–low sticks → an OHLC path (one connected line: each day open → its nearer extreme → the other → close, thicker on heavy volume) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average) → the wave with its cost-basis dot (up days' dots filled, down days' rings) → the cost-basis diamonds (up days a see-through fill, down days an outline) → modelled tape stream (Wave's modelled tape as one continuous grey ribbon, thick where the volume sat)." },
   { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: lines (the default — thin grey high / low curves, the cost-basis line in faded volume orange, thicker on heavier days, and a ring at each close, teal / red by control, no cloud; ring strength and size by volume) → stems (no grey curves: each day's wick a teal / red line straight up and down from its ring, and the cost-basis line running through every wick; all at one strength, volume in the ring size only) → pins (no ribbon at all: each day a thin wick high to low, a thick stroke from its close to its cost basis, and a filled dot at the close — one size for every day — all teal / red, stronger on heavier days) → plain (grey glow, a faint white line through the closes, dots sized by volume, teal / red by close vs cost basis, and at each close a white circle reaching its cost basis) → zones (a range-trading picture: the glow's upper half a teal overbought zone, its lower half a red oversold zone; the inner close–cost-basis ribbon and the dots in the color of the zone the close leans into, grey at mid-range; dot size by volume)" },
 ];
 const CANDLE_STYLE_IDS = CANDLE_STYLES.map(s => s.id);
@@ -415,8 +415,8 @@ const NORMAL_SET = [
   { style: 'terr',     faint: true,  label: 'new territory, faded' },
 ];
 const NORMAL_VIEW_KEY = 'chartNormalView';
-// The Cost basis style's click views: profiles over time ('vpt', the first),
-// the fish ('tri'), the diamonds ('ctri') and the candle profiles ('vpc')
+// The Cost basis style's click views: the diamonds ('ctri', the first),
+// profiles over time ('vpt'), the fish ('tri') and the candle profiles ('vpc')
 // — the others drawn as their own styles internally — each plain or faded.
 const COST_STYLES = [
   { id: 'vpt',      label: 'Profiles over time', desc: "The candle profile's model played out in time across each candle's slot: the open at the left edge, the close at the right, a line through the modelled path whose speed and thickness follow where the volume traded — slow and thick where the day did its business, quick and thin through rejected wick tips, flat full-thickness stubs for the open and close auctions; one shape that swells where the profile puts volume (thickest at the most-traded prices), swinging around its cost basis — the space between the path and the day's average traded price shaded, so the shading's straight edge is the cost basis" },
@@ -424,12 +424,12 @@ const COST_STYLES = [
   { id: 'ctri',     label: 'Cost triangles', desc: "The candle centred on its cost-basis level, (high + low + close) / 3 — the price each bar feeds into every aVWAP: the wick a line, the body two triangles sharing a base on that level, one tipped at the open, one at the close (the widest point marks the level); teal on an up day, red on a down day" },
 ];
 const COST_SET = [
+  { style: 'ctri', faint: false, label: 'diamonds' },
+  { style: 'ctri', faint: true,  label: 'diamonds, faded' },
   { style: 'vpt',  faint: false, label: 'profiles over time' },
   { style: 'vpt',  faint: true,  label: 'profiles over time, faded' },
   { style: 'tri',  faint: false, label: 'fish' },
   { style: 'tri',  faint: true,  label: 'fish, faded' },
-  { style: 'ctri', faint: false, label: 'diamonds' },
-  { style: 'ctri', faint: true,  label: 'diamonds, faded' },
   { style: 'vpc',  faint: false, label: 'candle profiles' },
   { style: 'vpc',  faint: true,  label: 'candle profiles, faded' },
 ];
@@ -439,9 +439,9 @@ const COST_SET = [
 // close). Everything the profile says is in that one shape:
 //   volume at price — the shape swells where the profile is heavy and thins
 //     to a hairline at the wick tips (its thickness the profile's weight per
-//     pass), and it moves through each price as slowly as that volume asks
-//     on a U-shaped intraday clock (VPT_U: heavy open, quiet midday, heaviest
-//     close) — lingering where the day did its business;
+//     pass); left to right is a volume clock, not a time clock — equal
+//     distance is equal volume traded — so it lingers where the day did its
+//     business;
 //   the auctions — flat, full-thickness stubs at the open and close;
 //   the cost basis — the day's average traded price, the distribution's
 //     balance point (not its most-traded price: that's where the shape is
@@ -449,13 +449,15 @@ const COST_SET = [
 //     path and the cost basis is shaded by the day's own volume profile —
 //     brightest at its most-traded prices, faint where trading was thin —
 //     a volume profile played out over the day, clipped exactly to the path.
+//     On the volume clock the cost basis is exactly the line's average
+//     height, so the shading above and below it has equal area.
 // Collapsed sideways, it adds up to the candle profile.
-const VPT_U = [0.55, 1.6, 0.5];   // volume rate: midday floor, + (2t − 1)² × this, + t × this (the close heavier)
 const VPT_THICK = [1, 7, 0.45];   // the shape's full thickness: at least, at most, else this share of the slot (× the day's volume, as VPC_VOL)
 const VPT_ALPHA = 0.8;            // the shape's strength (one even tone)
-const VPT_FILL_ALPHA = 0.42;     // the balance fill between the path and the cost basis, at the profile's heaviest prices
+const VPT_FILL_ALPHA = 0.58;     // the balance fill between the path and the cost basis, at the profile's heaviest prices
 const VPT_CORNER = 9;             // the fill's corners at the open and close ends rounded this much (px)
-const VPT_FILL_FLOOR = 0.12;      // the fill at the thinnest-traded prices, as a share of its strength at the profile's peak
+const VPT_FILL_GAMMA = 1.8;       // contrast: the profile's weight raised to this, so heavy prices stand out from thin ones
+const VPT_FILL_FLOOR = 0.04;      // the fill at the thinnest-traded prices, as a share of its strength at the profile's peak
 // Candle profiles ('vpc'): each candle drawn as its own estimated volume
 // distribution over its high–low range, in VPC_BINS_PX-tall bins (VPC_BINS
 // at most). Daily bars don't say where in the range the volume traded, so
@@ -495,6 +497,7 @@ const MONO_SET = [
   { view: 'vol',    label: 'OHLCV bars' },
   { view: 'wave',   label: 'wave + cost-basis dot' },
   { view: 'diamond', label: 'cost-basis diamonds' },
+  { view: 'stream', label: 'modelled tape stream' },
 ];
 const MONO_DARK  = '200,200,200';   // the one grey (dark theme)
 const MONO_LIGHT = '60,60,60';      // … light theme
@@ -623,8 +626,8 @@ const WAVE_SET = [
   { lines: false, faint: true,  label: 'curves, faded' },
   { lines: true,  faint: false, label: 'tape — a simulated lower-timeframe path: open → nearer extreme → cost basis (a pause there) → other extreme → close' },
   { lines: true,  faint: true,  label: 'tape, faded' },
-  { lines: true,  faint: false, cb: true, label: 'tape vs cost basis — grey tape, orange cost-basis stairs, a teal / red stem from each day\'s cost basis to its close' },
-  { lines: true,  faint: true,  cb: true, label: 'tape vs cost basis, faded' },
+  { lines: true,  faint: false, model: true, label: 'modelled tape — the day\'s path on a volume clock as one filled shape, swelling where the volume sat, pinching thin through thin prices' },
+  { lines: true,  faint: true,  model: true, label: 'modelled tape, faded' },
 ];
 // Wave's tape views: each bar a path of straight legs across its slot —
 // open → the extreme nearer the open → the cost basis, (H + L + C) / 3,
@@ -635,19 +638,25 @@ const WAVE_SET = [
 const WAVEL_DWELL    = [0.12, 0.42];  // the pause: this share of the slot, quiet → heavy (2× the 50-bar average)
 const WAVEL_W_PX     = [1.2, 2];      // the legs' width…
 const WAVEL_DWELL_PX = [1.6, 4];      // …and the pause's, quiet → heavy
-const WAVEL_STAIR_FAINT = 0.5;
-// The 'vs cost basis' views: the tape in grey behind; the stairs heavier, as
-// the reference line; a stem from each day's cost basis to its close (teal
-// above it, red below — where price closed against the day's value).
-const WAVEL_CB_TAPE_ALPHA = 0.35;     // the grey tape's strength
-const WAVEL_CB_STAIR_W    = 1.5;
-const WAVEL_CB_STAIR_DASH = [1, 3];     // the joins between days: dotted…
-const WAVEL_CB_STAIR_JOIN_W = 1;
-const WAVEL_CB_STAIR_JOIN_ALPHA = 0.5;  // …and fainter; each day's level stays solid
-const WAVEL_CB_STAIR_ALPHA = 0.95;
-const WAVEL_CB_STEM_W     = 2;
-const WAVEL_CB_STEM_ALPHA = 0.85;
-const C_TAPE_GREY = 'rgb(150,150,150)';
+// The modelled tape (WAVE_SET 'model'): the candle-profile model (_vpcModel)
+// on a volume clock — left to right equal volume traded, so it lingers where
+// the day's volume sat and its average height is the cost basis — drawn as
+// one continuous ribbon over the whole chart: each day's path, eased across
+// the gap into the next day's open, its thickness the chop the trading made
+// at each price — two-sided trade rotating around value, as an intraday tape
+// does — VMT_BAND of the range × that price's weight in the profile: swelling
+// where the most volume traded, narrowing through thin prices (one-way
+// moves), flowing through day boundaries. Symmetric about the path, so the
+// averages hold.
+const VMT_BAND = 0.3;         // the band's height at the profile's heaviest price, as a share of the day's range
+const VMT_BAND_EASE = 1.7;    // it follows the profile's weight raised to this (so it swells in the heavy zone and pinches fast outside it)
+const VMT_GAP = 0.2;          // each day's path takes the slot less this share; the stream eases across the rest to the next open
+const VMT_BLEND = 4;          // the color blend at each day boundary (px)
+const VMT_STEP = 1.5;         // sample spacing along the path (px)
+const VMT_PATH_SOFT = 0.8;    // the path's corners softened by a Gaussian this many px wide (for the eye only)
+const VMT_BAND_SOFT = 3;      // the ribbon's thickness eased along the stream over this many px, so it swells and narrows fluidly
+const VMT_SPINE = 1;          // a thin spine of the same fill along the path (px), so thin, steep stretches stay visible
+const VMT_ALPHA = 0.7;        // the whole shape's strength
 // 'ribbon2': every series smoothed (monotone cubic through the bar centres,
 // RIB2_SAMPLES points per bar gap); the range as RIB2_GLOW_LAYERS rings from
 // the cost basis out to the high / low, ring g of N at RIB2_GLOW_ALPHA · g / N
@@ -775,6 +784,12 @@ class CandleStylePrimitive {
     }
     if (cm._candleStyle === 'mono') {
       const mv = MONO_SET[cm._monoView ?? 0].view;
+      if (mv === 'stream') {   // Wave's modelled tape as one ribbon, in the one grey
+        const g = `rgb(${isDark() ? MONO_DARK : MONO_LIGHT})`;
+        const grey = bars.map(b => (b?.open == null ? b : { ...b, color: g, borderColor: g, wickColor: g }));
+        this._drawModelTape(target, grey, from, to, ts, series, spacing, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; });
+        return;
+      }
       if (mv === 'wave' || mv === 'diamond') {   // the color styles' shapes, in the one grey: up days a see-through fill, down days an outline
         const rgb = isDark() ? MONO_DARK : MONO_LIGHT;
         // The diamonds: drawn opaque on their own layer, then the layer faded as
@@ -827,7 +842,9 @@ class CandleStylePrimitive {
       return;
     }
     if (cm._candleStyle === 'wavecb' && WAVE_SET[cm._waveView ?? 0].lines) {   // its tape views: the simulated lower-timeframe path
-      this._drawWaveLines(target, bars, from, to, ts, series, spacing, i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; }, WAVE_SET[cm._waveView ?? 0].cb ? 'cb' : 'plain');
+      const volR = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
+      if (WAVE_SET[cm._waveView ?? 0].model) this._drawModelTape(target, bars, from, to, ts, series, spacing, volR);
+      else this._drawWaveLines(target, bars, from, to, ts, series, spacing, volR);
       return;
     }
     if (cm._candleStyle === 'wave' || cm._candleStyle === 'wavecb') {
@@ -964,17 +981,10 @@ function _vpcModel(b, nb) {
 
 /** Profiles over time (COST_SET 'vpt'): the candle-profile model unfolded in time — see VPT_*. */
 CandleStylePrimitive.prototype._drawProfilesOverTime = function (target, bars, from, to, ts, series, spacing, volR) {
-  // Volume clock: the U-shaped rate u(t) and its running share V(t), inverted on a grid.
-  const G = 96, u = t => VPT_U[0] + VPT_U[1] * (2 * t - 1) ** 2 + VPT_U[2] * t;
-  const Vg = new Float64Array(G + 1);
-  for (let j = 1; j <= G; j++) Vg[j] = Vg[j - 1] + u((j - 0.5) / G);
-  for (let j = 1; j <= G; j++) Vg[j] /= Vg[G];
-  const tOf = c => {   // the time by which share c of the day's volume had traded
-    if (c <= 0) return 0; if (c >= 1) return 1;
-    let lo = 0, hi = G;
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (Vg[mid] < c) lo = mid; else hi = mid; }
-    return (lo + (c - Vg[lo]) / ((Vg[hi] - Vg[lo]) || 1)) / G;
-  };
+  // Left to right is a volume clock: equal distance, equal volume traded —
+  // so the day's cost basis is exactly the line's average height across the
+  // slot, and the shading above and below it balances.
+  const tOf = c => Math.max(0, Math.min(1, c));
   // The shape drawn opaque on one layer and faded whole (no beading where
   // strokes overlap); under it, each day's balance fill — the space between
   // the path and its cost basis — whose straight edge is the cost basis.
@@ -1060,7 +1070,7 @@ CandleStylePrimitive.prototype._drawProfilesOverTime = function (target, bars, f
       const dMax = Math.max(...sm) || 1, bh = (yL - yH) / nb;
       const gr = context.createLinearGradient(0, yL * vr, 0, yH * vr);
       for (let k = 0; k < nb; k++) {
-        const a = VPT_FILL_ALPHA * a0 * (VPT_FILL_FLOOR + (1 - VPT_FILL_FLOOR) * sm[k] / dMax);
+        const a = VPT_FILL_ALPHA * a0 * (VPT_FILL_FLOOR + (1 - VPT_FILL_FLOOR) * (sm[k] / dMax) ** VPT_FILL_GAMMA);
         gr.addColorStop((k + 0.5) / nb, `rgba(${rgb},${a.toFixed(3)})`);
       }
       context.fillStyle = gr;
@@ -2097,12 +2107,9 @@ CandleStylePrimitive.prototype._drawWave = function (target, bars, from, to, ts,
  * → the cost basis, a flat pause there (its length and weight by volume) →
  * the other extreme → the close — the legs' widths in the slot by their
  * travel; in the bar's colors. */
-CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to, ts, series, spacing, volR, mode = 'plain') {
-  const vsCb = mode === 'cb';
-  const faint = !!this._cm?._faint;
+CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to, ts, series, spacing, volR) {
   target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const pauses = [];   // the cost-basis views' pauses: { i, x0, x1, y, … }
     for (let i = from; i <= to; i++) {
       const b = bars[i];
       if (b?.open == null) continue;
@@ -2115,7 +2122,6 @@ CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to
       const pick = [b.borderColor, b.wickColor, b.color].find(c => c && c !== C_CLEAR);
       const color = pick ?? (b.borderColor == null && b.wickColor == null && b.color == null ? (up ? C_UP : C_DOWN) : null);
       if (!color) continue;
-      const tapeColor = vsCb ? C_TAPE_GREY : color;
       // the extreme nearer the open first (as a tick simulator would); a tie goes the day's way (an up day dips first)
       const dHi = Math.abs(yO - yH), dLo = Math.abs(yO - yL);
       const lowFirst = dLo < dHi || (dLo === dHi && up);
@@ -2135,57 +2141,157 @@ CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to
       xx += share(3); P.push([xx, yC]);
       const legW = Math.max(WAVEL_W_PX[0], Math.min(WAVEL_W_PX[1], spacing * WAVE_THIN));
       const path = () => { ctx.beginPath(); P.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py))); };
-      ctx.strokeStyle = tapeColor;
-      if (vsCb) {   // the tape as grey context; the pause stays (in grey) as the day's value
-        ctx.save();
-        ctx.beginPath(); ctx.rect(xl, 0, spacing, mediaSize.height); ctx.clip();
-        ctx.globalAlpha = WAVEL_CB_TAPE_ALPHA * (faint ? 0.6 : 1);
-        ctx.lineWidth = legW; path(); ctx.stroke();
-        pauses.push({ i, x0: d0, x1: d1, y: yT, cb: (b.high + b.low + b.close) / 3, yC, xC: xx, yH, yL });
-      } else {
-        ctx.save();
-        ctx.beginPath(); ctx.rect(xl, 0, spacing, mediaSize.height); ctx.clip();
-        ctx.lineWidth = legW; path(); ctx.stroke();
-      }
+      ctx.strokeStyle = color;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(xl, 0, spacing, mediaSize.height); ctx.clip();
+      ctx.lineWidth = legW; path(); ctx.stroke();
       // the pause at the cost basis, heavier by the day's volume
       ctx.lineWidth = WAVEL_DWELL_PX[0] + (WAVEL_DWELL_PX[1] - WAVEL_DWELL_PX[0]) * g;
       ctx.beginPath(); ctx.moveTo(d0, yT); ctx.lineTo(d1, yT); ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.restore();
     }
-    if (vsCb) {
-      const fa = faint ? WAVEL_STAIR_FAINT : 1;
-      // The stems: each day's cost basis (the pause's end) straight to its
-      // close level — how far, and which side, price finished from value.
-      ctx.lineWidth = WAVEL_CB_STEM_W; ctx.lineCap = 'butt';
-      ctx.globalAlpha = WAVEL_CB_STEM_ALPHA * fa;
-      for (const p of pauses) {
-        if (Math.abs(p.yC - p.y) < 0.5) continue;
-        const xm = (p.x0 + p.x1) / 2;
-        ctx.strokeStyle = p.yC < p.y ? C_UP : C_DOWN;   // (pixels: smaller y = higher price)
-        ctx.beginPath(); ctx.moveTo(xm, p.y); ctx.lineTo(xm, p.yC); ctx.stroke();
-      }
-      ctx.lineCap = 'round';
-      // The stairs, heavier: the reference line the price action is read against.
-      ctx.lineWidth = WAVEL_CB_STAIR_W; ctx.globalAlpha = WAVEL_CB_STAIR_ALPHA * fa;
-      ctx.strokeStyle = `rgb(${RGB_VOLUME})`;
-      // The day-to-day joins dotted and fainter; each day's own level solid.
-      ctx.beginPath();
-      pauses.forEach((p, k) => {
-        const q = pauses[k - 1];
-        if (k && p.i === q.i + 1) { ctx.moveTo(q.x1, q.y); ctx.lineTo(p.x0, p.y); }
-      });
-      ctx.save();
-      ctx.lineWidth = WAVEL_CB_STAIR_JOIN_W; ctx.globalAlpha = WAVEL_CB_STAIR_JOIN_ALPHA * fa;
-      ctx.setLineDash(WAVEL_CB_STAIR_DASH); ctx.stroke(); ctx.setLineDash([]);
-      ctx.restore();
-      ctx.beginPath();
-      for (const p of pauses) { ctx.moveTo(p.x0, p.y); ctx.lineTo(p.x1, p.y); }
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
   });
 };
+
+/** Wave's modelled tape (WAVE_SET 'model', VMT_*): the candle-profile model as one continuous ribbon on a volume clock. */
+CandleStylePrimitive.prototype._drawModelTape = function (target, bars, from, to, ts, series, spacing, volR) {
+  // The whole visible stretch as ONE ribbon: every day's modelled path on its
+  // volume clock, joined close → next open, its thickness the chop the
+  // trading made at each price — eased along the whole stream so it flows
+  // through day boundaries instead of pinching at them. Drawn opaque on its
+  // own layer and faded whole (no darker seams), colored day by day with a
+  // short blend at each boundary.
+  target.useBitmapCoordinateSpace(({ context: out, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+    const cv = this._vmtLayer && this._vmtLayer.width === bitmapSize.width && this._vmtLayer.height === bitmapSize.height
+      ? this._vmtLayer : (this._vmtLayer = Object.assign(document.createElement('canvas'), { width: bitmapSize.width, height: bitmapSize.height }));
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.scale(hr, vr);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const runs = [];   // contiguous stretches: { X, Yc, Hh (half-height px), stops: [x, color] }
+    let run = null, prevI = null;
+    const endRun = () => { if (run && run.X.length > 1) runs.push(run); run = null; };
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (b?.open == null) { endRun(); continue; }
+      const x = ts.logicalToCoordinate(i);
+      const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+      const { fill, edge } = _shapeColors(b);
+      const color = fill ?? edge;
+      if (x == null || yH == null || yL == null || !color) { endRun(); continue; }
+      const W = Math.max(2, spacing * (1 - VMT_GAP)), xl = x - W / 2, R = b.high - b.low;
+      const Y = p => series.priceToCoordinate(p);
+      const X = [], Yc = [], Hh = [];
+      if (!(R > 0) || yL - yH < 2) {   // a flat day: a level run at the close
+        const y = Y(b.close);
+        if (y == null) { endRun(); continue; }
+        for (let k = 0; k <= 4; k++) { X.push(xl + W * k / 4); Yc.push(y); Hh.push(0); }
+      } else {
+        const nb = Math.max(3, Math.min(VPC_BINS, Math.round((yL - yH) / VPC_BINS_PX)));
+        const M = _vpcModel(b, nb);
+        const f = p => Math.min(1, Math.max(0, Math.min(p - b.low, b.high - p) / (R * VPC_TIP))) ** 0.75
+          * Math.exp(M.lam * (p - M.cb) / R) * M.pw / (M.Z * (R / nb));
+        let fMax = 0;
+        for (let k = 0; k <= 64; k++) fMax = Math.max(fMax, f(b.low + R * k / 64));
+        // The path on the volume clock: [price, volume so far].
+        const pts = [[b.open, 0], [b.open, VPC_AUCT_OPEN]];
+        let c = VPC_AUCT_OPEN;
+        const total = M.legs.reduce((a, [p, q]) => a + Math.abs(q - p), 0);
+        for (const [p, q] of M.legs) {
+          const nn = Math.max(4, Math.round(160 * Math.abs(q - p) / total));
+          for (let j = 1; j <= nn; j++) {
+            const a = p + (q - p) * (j - 1) / nn, z = p + (q - p) * j / nn;
+            c += f((a + z) / 2) * Math.abs(z - a);
+            pts.push([z, c]);
+          }
+        }
+        const cEnd = c + VPC_AUCT_CLOSE;
+        pts.push([b.close, cEnd]);
+        const priceAt = cc => {
+          let lo = 0, hi = pts.length - 1;
+          while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][1] < cc) lo = m; else hi = m; }
+          const [p0, c0] = pts[lo], [p1, c1] = pts[hi];
+          return c1 > c0 ? p0 + (p1 - p0) * (cc - c0) / (c1 - c0) : p1;
+        };
+        // Samples: the path's y, and the ribbon's half-height in px — the
+        // chop at that price, VMT_BAND of the range × the profile's weight
+        // there (the open and close carry their prices' weight, no pinch).
+        const pxPerPrice = (yL - yH) / R;
+        const N = Math.max(8, Math.round(W / VMT_STEP));
+        for (let k = 0; k <= N; k++) {
+          const pp = priceAt(cEnd * k / N), y = Y(pp);
+          if (y == null) continue;
+          X.push(xl + W * k / N); Yc.push(y);
+          Hh.push(0.5 * VMT_BAND * R * Math.pow(f(pp) / (fMax || 1), VMT_BAND_EASE) * pxPerPrice);
+        }
+      }
+      if (X.length < 2) { endRun(); continue; }
+      if (run && prevI === i - 1) {
+        // The bridge across the gap to this day's open: eased (cosine) in
+        // both height and thickness, so the stream flows on.
+        const ax = run.X[run.X.length - 1], ay = run.Yc[run.Yc.length - 1], ah = run.Hh[run.Hh.length - 1];
+        const zx = X[0], zy = Yc[0], zh = Hh[0];
+        const nb2 = Math.max(2, Math.round((zx - ax) / VMT_STEP));
+        for (let k = 1; k < nb2; k++) {
+          const t = k / nb2, e2 = (1 - Math.cos(Math.PI * t)) / 2;
+          run.X.push(ax + (zx - ax) * t); run.Yc.push(ay + (zy - ay) * e2); run.Hh.push(ah + (zh - ah) * e2);
+        }
+        run.stops.push([(ax + zx) / 2, color, run.stops[run.stops.length - 1][1]]);
+      } else {
+        endRun();
+        run = { X: [], Yc: [], Hh: [], stops: [[X[0], color, color]] };
+      }
+      for (let k = 0; k < X.length; k++) { run.X.push(X[k]); run.Yc.push(Yc[k]); run.Hh.push(Hh[k]); }
+      prevI = i;
+    }
+    endRun();
+    // For the eye only: the whole stream eased (Gaussian in px) — the path a
+    // touch, the thickness more — so it swells and narrows fluidly.
+    const blur = (A, X, sdPx) => {
+      const step = (X[X.length - 1] - X[0]) / (X.length - 1) || 1;
+      const sd = sdPx / step, r = Math.ceil(sd * 2.5);
+      if (r < 1) return A;
+      const wts = []; for (let d = -r; d <= r; d++) wts.push(Math.exp(-0.5 * (d / sd) ** 2));
+      const O = new Array(A.length);
+      for (let k = 0; k < A.length; k++) {
+        let sum = 0, ws = 0;
+        for (let d = -r; d <= r; d++) { const m = k + d; if (m < 0 || m >= A.length) continue; sum += A[m] * wts[d + r]; ws += wts[d + r]; }
+        O[k] = sum / ws;
+      }
+      return O;
+    };
+    const curve = (xs, ys, start) => {
+      if (start) ctx.moveTo(xs[0], ys[0]); else ctx.lineTo(xs[0], ys[0]);
+      for (let k = 1; k < xs.length - 1; k++) ctx.quadraticCurveTo(xs[k], ys[k], (xs[k] + xs[k + 1]) / 2, (ys[k] + ys[k + 1]) / 2);
+      ctx.lineTo(xs[xs.length - 1], ys[ys.length - 1]);
+    };
+    for (const r of runs) {
+      const Yc = blur(r.Yc, r.X, VMT_PATH_SOFT), Hh = blur(r.Hh, r.X, VMT_BAND_SOFT);
+      const up = Yc.map((y, k) => y - Hh[k]), dn = Yc.map((y, k) => y + Hh[k]);
+      // Day-by-day color, blended over VMT_BLEND px at each boundary.
+      const x0 = r.X[0], x1 = r.X[r.X.length - 1], span = (x1 - x0) || 1;
+      const gr = ctx.createLinearGradient(x0, 0, x1, 0);
+      const at = x => Math.max(0, Math.min(1, (x - x0) / span));
+      gr.addColorStop(0, r.stops[0][1]);
+      for (let k = 1; k < r.stops.length; k++) {
+        const [bx, cNew, cOld] = r.stops[k];
+        gr.addColorStop(at(bx - VMT_BLEND / 2), cOld);
+        gr.addColorStop(at(bx + VMT_BLEND / 2), cNew);
+      }
+      gr.addColorStop(1, r.stops[r.stops.length - 1][1]);
+      ctx.fillStyle = gr; ctx.strokeStyle = gr;
+      ctx.beginPath();
+      curve(r.X, up, true);
+      curve(r.X.slice().reverse(), dn.slice().reverse(), false);
+      ctx.closePath(); ctx.fill();
+      // A thin spine of the same fill, so steep, thin stretches stay visible.
+      ctx.lineWidth = VMT_SPINE;
+      ctx.beginPath(); curve(r.X, Yc, true); ctx.stroke();
+    }
+    out.save(); out.globalAlpha = VMT_ALPHA; out.drawImage(cv, 0, 0); out.restore();
+  });
+};
+
 
 /** Draws the Shift+J slices under the candle series (zOrder 'bottom'), from
  * the ChartManager's current _candleSlice = { from, to, colorAt(i, price), wickAt?, edgeAt? }. */
