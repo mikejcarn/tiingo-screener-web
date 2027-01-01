@@ -31,7 +31,7 @@ import { FanDist } from './fan_dist.js';
 import { PocFan, PocFanPrimitive } from './poc_fan.js';
 import { FanDensityPrimitive, pinchStateAt, pinchPair, DENS_BO_MIN_K } from './avwap_density.js';
 import { AvwapClusterPrimitive } from './avwap_cluster.js';
-import { ZoneMapPrimitive, nextSizeView } from './avwap_zones.js';
+import { ZoneMapPrimitive, nextSizeView, ZM_GOLD_VIEW_IDS, zmGoldViewLabel } from './avwap_zones.js';
 import { KnotPrimitive } from './avwap_knots.js';
 import { OBZoneSeries } from './ob_zone_series.js';
 import { FVGZoneSeries } from './fvg_zone_series.js';
@@ -505,6 +505,8 @@ const MONO_SET = [
 const MONO_DARK  = '200,200,200';   // the one grey (dark theme)
 const MONO_LIGHT = '60,60,60';      // … light theme
 const MONO_ALPHA = 0.85;
+const MONO_HOLLOW_EDGE = 0.6;     // hollow candles: wick and outline strength (1 px lines; dimmer reads finer)
+const MONO_LINE_THIN = 1;         // the diamonds view: wick and outline width (px; the colored diamonds use CTRI_WICK_W)
 const MONO_DIAMOND_EDGE = 0.7;     // the cost-basis diamonds view: outline and wick strength (was 0.5: too dim and soft)
 const RIB5_MONO_RING = 1.5;      // Monochrome pins: a bearish dot's ring width (px)
 const MONO_STREAM_FAINT = 0.35;   // the faded modelled tape stream: its grey's strength (to sit under colored indicators)
@@ -793,10 +795,10 @@ class CandleStylePrimitive {
         return;
       }
       if (mv === 'stream' || mv === 'path') {   // Wave's modelled tape / its tape (the OHLC path), in the one even grey
-        const g = MONO_SET[cm._monoView ?? 0].faint ? `rgba(${isDark() ? MONO_DARK : MONO_LIGHT},${MONO_STREAM_FAINT})` : `rgb(${isDark() ? MONO_DARK : MONO_LIGHT})`;
+        const g = `rgb(${isDark() ? MONO_DARK : MONO_LIGHT})`;   // opaque: a faded view fades the finished layer, so the spine can't show through the fill
         const grey = bars.map(b => (b?.open == null ? b : { ...b, color: g, borderColor: g, wickColor: g }));
         const vr = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
-        if (mv === 'stream') this._drawModelTape(target, grey, from, to, ts, series, spacing, vr);
+        if (mv === 'stream') this._drawModelTape(target, grey, from, to, ts, series, spacing, vr, MONO_SET[cm._monoView ?? 0].faint ? MONO_STREAM_FAINT : 1);
         else if (!MONO_SET[cm._monoView ?? 0].faint) this._drawWaveLines(target, grey, from, to, ts, series, spacing, vr);
         else {   // faded: drawn opaque on a layer, then the layer faded as a whole, so the pause over the legs can't double up brighter
           const solid = `rgb(${isDark() ? MONO_DARK : MONO_LIGHT})`;
@@ -828,7 +830,7 @@ class CandleStylePrimitive {
             const c2 = cv.getContext('2d');
             c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, cv.width, cv.height); c2.scale(hr, vr);
             const layer = { useMediaCoordinateSpace: fn => fn({ context: c2, mediaSize: { width: bitmapSize.width / hr, height: bitmapSize.height / vr } }) };
-            this._drawPlainPlus(layer, grey, from, to, ts, series, spacing, 'ctri');
+            this._drawPlainPlus(layer, grey, from, to, ts, series, spacing, 'ctri', null, MONO_LINE_THIN);
             context.save(); context.globalAlpha = MONO_DIAMOND_EDGE; context.drawImage(cv, 0, 0); context.restore();
           });
         }
@@ -1234,16 +1236,16 @@ CandleStylePrimitive.prototype._drawMono = function (target, bars, from, to, ts,
       if (x == null || yH == null || yL == null || yO == null || yC == null) continue;
       if (view === 'hollow') {   // up days a see-through fill, down days an outline; the wick stops at the body
         const top = Math.min(yO, yC), bot = Math.max(yO, yC, top + 1), up = b.close >= b.open;
-        ctx.fillStyle = col(MONO_ALPHA);
+        ctx.fillStyle = col(MONO_HOLLOW_EDGE);
         _splitWick(ctx, x, yH, yL, top, bot, 1);
         if (!up && bw >= 3) {   // down day: an outline
-          ctx.strokeStyle = col(MONO_ALPHA); ctx.lineWidth = 1;
+          ctx.strokeStyle = col(MONO_HOLLOW_EDGE); ctx.lineWidth = 1;
           ctx.strokeRect(Math.round(x - bw / 2) + 0.5, Math.round(top) + 0.5, Math.max(1, Math.round(bw) - 1), Math.max(0, Math.round(bot - top) - 1));
         } else {   // up day (or too thin to outline): a see-through fill with a solid edge
           ctx.fillStyle = col(MONO_ALPHA * MONO_FILL_ALPHA);
           ctx.fillRect(x - bw / 2, top, bw, bot - top);
           if (bw >= 3) {
-            ctx.strokeStyle = col(MONO_ALPHA); ctx.lineWidth = 1;
+            ctx.strokeStyle = col(MONO_HOLLOW_EDGE); ctx.lineWidth = 1;
             ctx.strokeRect(Math.round(x - bw / 2) + 0.5, Math.round(top) + 0.5, Math.max(1, Math.round(bw) - 1), Math.max(0, Math.round(bot - top) - 1));
           }
         }
@@ -1334,7 +1336,7 @@ function _volCostLine(ctx, pts, volLin) {
   ctx.fillStyle = `rgba(${RGB_VOLUME},${RIB4_VCB_ALPHA})`; ctx.fill();
 }
 
-CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to, ts, series, spacing, kind, volR = null) {
+CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to, ts, series, spacing, kind, volR = null, lineW = CTRI_WICK_W) {
   target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
     const w = _candleBodyWidth(spacing, window.devicePixelRatio || 1);
     for (let i = from; i <= to; i++) {
@@ -1364,7 +1366,7 @@ CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to
         // can't double up into a brighter seam where they overlap. Each wick
         // stops a cap's radius short of the high / low so its rounded end
         // lands exactly on the extreme.
-        const hi = Math.min(yH, yL), lo = Math.max(yH, yL), r = CTRI_WICK_W / 2;
+        const hi = Math.min(yH, yL), lo = Math.max(yH, yL), r = lineW / 2;
         const shape = () => {
           ctx.moveTo(x - half, yT);
           if (above < yT - 0.5) ctx.lineTo(x, above);
@@ -1378,7 +1380,7 @@ CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to
           ctx.beginPath(); shape();
           if (above - hi > r) { ctx.moveTo(x, above); ctx.lineTo(x, hi + r); }
           if (lo - below > r) { ctx.moveTo(x, below); ctx.lineTo(x, lo - r); }
-          ctx.strokeStyle = bc; ctx.lineWidth = CTRI_WICK_W;
+          ctx.strokeStyle = bc; ctx.lineWidth = lineW;
           ctx.lineJoin = 'round'; ctx.lineCap = 'round';
           ctx.stroke();
           ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
@@ -2163,7 +2165,7 @@ CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to
 };
 
 /** Wave's modelled tape (WAVE_SET 'model', VMT_*): the candle-profile model as one continuous ribbon on a volume clock. */
-CandleStylePrimitive.prototype._drawModelTape = function (target, bars, from, to, ts, series, spacing, volR) {
+CandleStylePrimitive.prototype._drawModelTape = function (target, bars, from, to, ts, series, spacing, volR, fade = 1) {
   // The whole visible stretch as ONE ribbon: every day's modelled path on its
   // volume clock, joined close → next open, its thickness the chop the
   // trading made at each price — eased along the whole stream so it flows
@@ -2296,7 +2298,7 @@ CandleStylePrimitive.prototype._drawModelTape = function (target, bars, from, to
       ctx.lineWidth = VMT_SPINE;
       ctx.beginPath(); curve(r.X, Yc, true); ctx.stroke();
     }
-    out.save(); out.globalAlpha = VMT_ALPHA; out.drawImage(cv, 0, 0); out.restore();
+    out.save(); out.globalAlpha = VMT_ALPHA * fade; out.drawImage(cv, 0, 0); out.restore();
   });
 };
 
@@ -3537,7 +3539,11 @@ export class ChartManager {
     const hit = this._zoneMapPrim?.hitPart(x, y), id = hit?.id;
     const d = id != null ? (this._densities ?? []).find(p => p.id === id && p.zmap) : null;
     if (!d || (d.step !== 'tape' && d.step !== 'size' && d.step !== 'confl' && d.step !== 'osc' && d.step !== 'pinch' && d.step !== 'gold')) return false;
-    if (d.step === 'gold') { d.goldView = d.goldView === 'detail' ? null : 'detail'; if (this._curN >= 0) this.reveal(this._curN); return true; }   // the flat background band ↔ the detailed gold map
+    if (d.step === 'gold') {   // the flat background band's views (orange → faded → grey → faded grey → grey edges) → the detailed gold map → back
+      d.goldView = ZM_GOLD_VIEW_IDS[(ZM_GOLD_VIEW_IDS.indexOf(d.goldView ?? null) + 1) % ZM_GOLD_VIEW_IDS.length];
+      this._toast?.(`Gold zone: ${zmGoldViewLabel(d.goldView)}`);
+      if (this._curN >= 0) this.reveal(this._curN); return true;
+    }
     if (d.step === 'pinch') { d.pinchView = { null: 'amber', amber: 'band', band: 'orange', orange: null }[d.pinchView ?? null]; if (this._curN >= 0) this.reveal(this._curN); return true; }   // tinted clouds → amber bands → bands by angle → orange detail
     if (d.step === 'osc') { d.oscIchi = ((d.oscIchi | 0) + 1) % 4; if (this._curN >= 0) this.reveal(this._curN); return true; }   // off → Ichimoku cloud → cost-basis Ichimoku → both
     if (d.step === 'confl') d.conflView = { base: 'ldiv', ldiv: 'lvn', lvn: null }[d.conflView ?? 'base'];

@@ -160,6 +160,20 @@ const ZM_OSC_LW       = 1;
 const ZM_OSC_WIN      = 60;            // …its numbers over the last this many candles…
 const ZM_GOLD_FLAT_RGB   = '255,127,0';   // the gold step's flat band: volume orange (as the VP's) — it marks where the volume-weighted aVWAPs settle
 const ZM_GOLD_FLAT_ALPHA = 0.24;       // the gold step's flat (background) band: one even fill
+// The flat band's click views (Z.goldView), in order, then the detailed map
+// ('detail'): fill color (null: the theme's grey) and strength, and an
+// optional edge line — quieter and greyscale versions, to sit under other indicators.
+const ZM_GOLD_VIEWS = [
+  { id: null,        label: 'flat band, orange',         rgb: ZM_GOLD_FLAT_RGB, a: ZM_GOLD_FLAT_ALPHA },
+  { id: 'faint',     label: 'flat band, faded orange',   rgb: ZM_GOLD_FLAT_RGB, a: 0.12 },
+  { id: 'grey',      label: 'flat band, grey',           rgb: null, a: 0.16 },
+  { id: 'greyfaint', label: 'flat band, faded grey',     rgb: null, a: 0.08 },
+  { id: 'edges',     label: 'grey edges only',           rgb: null, a: 0.03, edge: 0.4 },
+  { id: 'detail',    label: 'detailed gold map' },
+];
+export const ZM_GOLD_VIEW_IDS = ZM_GOLD_VIEWS.map(v => v.id);
+export const zmGoldViewLabel = id => ZM_GOLD_VIEWS.find(v => v.id === (id ?? null))?.label ?? '';
+const zmGrey = () => (document.documentElement.classList.contains('light') ? '90,90,90' : '190,190,190');
 const ZM_GOLD_FLAT_EMA   = 0.25;       // …its edges smoothed by this EMA weight (causal; lower = smoother, more lag)
 const ZM_OSC_BAND_ALPHA = 0.2;         // …the zone drawn as a faint gold band…
 const ZM_OSC_EXC      = 'rgba(236,232,222,0.5)';   // …each leg's furthest point a dotted off-white line…
@@ -1261,8 +1275,11 @@ export class ZoneMapPrimitive {
         if (!run) runs.push(run = []);
         run.push([x, ya, yb]);
       }
+      const V = ZM_GOLD_VIEWS.find(v => v.id === (Z.goldView ?? null)) ?? ZM_GOLD_VIEWS[0];
+      const rgb = V.rgb ?? zmGrey();
       ctx.save();
-      ctx.fillStyle = `rgba(${ZM_GOLD_FLAT_RGB},${ZM_GOLD_FLAT_ALPHA})`;
+      ctx.fillStyle = `rgba(${rgb},${V.a})`;
+      ctx.strokeStyle = `rgba(${rgb},${V.edge ?? 0})`; ctx.lineWidth = 1; ctx.lineJoin = 'round';
       for (const r of runs) {
         if (r.length < 2) continue;
         ctx.beginPath();
@@ -1270,6 +1287,10 @@ export class ZoneMapPrimitive {
         for (const [x, ya] of r) ctx.lineTo(x, ya);
         for (let k = r.length - 1; k >= 0; k--) ctx.lineTo(r[k][0], r[k][2]);
         ctx.closePath(); ctx.fill();
+        if (V.edge) {   // the two edges alone (not the ends), so the band reads as a pair of fine lines
+          ctx.beginPath(); r.forEach(([x, ya], k) => (k ? ctx.lineTo(x, ya) : ctx.moveTo(x, ya))); ctx.stroke();
+          ctx.beginPath(); r.forEach(([x, , yb], k) => (k ? ctx.lineTo(x, yb) : ctx.moveTo(x, yb))); ctx.stroke();
+        }
       }
       ctx.restore();
     });
