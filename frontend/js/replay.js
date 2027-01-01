@@ -639,7 +639,7 @@ function _wireControls() {
     if (!e.shiftKey && chart.toggleDensityWeightAt(cx, cy)) return;
     if (!e.shiftKey && chart.clickVpsplitAt(cx, cy)) return;   // Shift+K HVN / LVN split: a candle in its span — ↔ relative volume
     if (!e.shiftKey && chart.clickTriAt(cx, cy)) return;       // the Triangles candle style: (one view now — falls through to fading)
-    if (!e.shiftKey && chart.clickRibbonAt(cx, cy)) return;    // the Ribbon candle style: lines → stems → pins → plain → color
+    if (!e.shiftKey && chart.clickRibbonAt(cx, cy)) return;    // the Ribbon candle style: stems → lines → plain → color
     if (chart.toggleProfileAt(cx, cy, e.shiftKey) || e.shiftKey) return;
     if (chart.toggleFanSrAt(cx, cy)) return;
     chart.toggleFaintAt(cx, cy);   // last: a plain click on a candle — Standard: its next view (plain / faded / equivolume / new territory); else fades / restores the candles

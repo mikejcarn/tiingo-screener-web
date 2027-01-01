@@ -391,10 +391,10 @@ function _candleBodyWidth(barSpacing, pr) {
 // kept (scaling, crosshair, hit tests) but drawn transparent.
 export const CANDLE_STYLES = [
   { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
-  { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded → profiles over time (each day's modelled path played out across its slot, open at the left, close at the right, shaded back to its cost basis by its own volume profile) → its faded view → the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → candle profiles (each candle as its own estimated volume profile over its range, from its OHLC and cost basis) → candle profiles, faded" },
+  { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded → pins (a thin wick, a thick stroke from the close to the cost basis, and a dot at the close, teal / red by close vs cost basis, stronger on heavy volume) → profiles over time (each day's modelled path played out across its slot, open at the left, close at the right, shaded back to its cost basis by its own volume profile) → its faded view → the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → candle profiles (each candle as its own estimated volume profile over its range, from its OHLC and cost basis) → candle profiles, faded" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level, sized by the day's volume — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
-  { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: OHLC bars (a stick from high to low, a tick left at the open and right at the close) → hollow candles (up days a see-through fill, down days an outline) → a close line over faint high–low sticks → an OHLC path (Wave's tape in one even grey: open → nearer extreme → a pause at the cost basis → the other → close) → its faded version → pins (Ribbon's pins in grey: close ↔ cost basis, the dot filled above it, a ring below) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average) → the wave with its cost-basis dot (up days' dots filled, down days' rings) → the cost-basis diamonds (up days a see-through fill, down days an outline) → modelled tape stream (Wave's modelled tape as one continuous grey ribbon, thick where the volume sat) → its faded version, to sit under colored indicators." },
-  { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: lines (the default — thin grey high / low curves, the cost-basis line in faded volume orange, thicker on heavier days, and a ring at each close, teal / red by control, no cloud; ring strength and size by volume) → stems (no grey curves: each day's wick a teal / red line straight up and down from its ring, and the cost-basis line running through every wick; all at one strength, volume in the ring size only) → pins (no ribbon at all: each day a thin wick high to low, a thick stroke from its close to its cost basis, and a filled dot at the close — one size for every day — all teal / red, stronger on heavier days) → plain (grey glow, a faint white line through the closes, dots sized by volume, teal / red by close vs cost basis, and at each close a white circle reaching its cost basis) → zones (a range-trading picture: the glow's upper half a teal overbought zone, its lower half a red oversold zone; the inner close–cost-basis ribbon and the dots in the color of the zone the close leans into, grey at mid-range; dot size by volume)" },
+  { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: hollow candles (up days a see-through fill, down days an outline) → the cost-basis diamonds (up days a see-through fill, down days an outline) → an OHLC path (Wave's tape in one even grey: open → nearer extreme → a pause at the cost basis → the other → close) → its faded version → the wave with its cost-basis dot (up days' dots filled, down days' rings) → modelled tape stream (Wave's modelled tape as one continuous grey ribbon, thick where the volume sat) → its faded version, to sit under colored indicators → pins (Cost basis's pins in grey: close ↔ cost basis, the dot filled above it, a ring below) → a close line over faint high–low sticks → OHLC bars (a stick from high to low, a tick left at the open and right at the close) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average)." },
+  { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: stems (the default — no grey curves: each day's wick a teal / red line straight up and down from its ring, and the cost-basis line running through every wick; all at one strength, volume in the ring size only) → lines (monochrome — thin grey high / low curves, the cost-basis line in faded grey-white, thicker on heavier days, and a dot at each close, filled when the close is above the cost basis and a ring when below, no cloud; dot strength and size by volume) → plain (monochrome: grey glow, a faint white line through the closes, dots sized by volume, filled when the close is above the cost basis and a ring when below, and at each close a white circle reaching its cost basis) → zones (a range-trading picture: the glow's upper half a teal overbought zone, its lower half a red oversold zone; the inner close–cost-basis ribbon and the dots in the color of the zone the close leans into, grey at mid-range; dot size by volume)" },
 ];
 const CANDLE_STYLE_IDS = CANDLE_STYLES.map(s => s.id);
 // Standard's click views (a plain click on a candle steps them, remembered):
@@ -409,6 +409,8 @@ const NORMAL_STYLES = [
 const NORMAL_SET = [
   { style: 'standard', faint: false, label: 'plain' },
   { style: 'standard', faint: true,  label: 'plain, faded' },
+  { style: 'cbox',     faint: false, label: 'cost basis' },
+  { style: 'cbox',     faint: true,  label: 'cost basis, faded' },
   { style: 'equivol',  faint: false, label: 'equivolume' },
   { style: 'equivol',  faint: true,  label: 'equivolume, faded' },
   { style: 'terr',     faint: false, label: 'new territory' },
@@ -426,6 +428,7 @@ const COST_STYLES = [
 const COST_SET = [
   { style: 'ctri', faint: false, label: 'diamonds' },
   { style: 'ctri', faint: true,  label: 'diamonds, faded' },
+  { style: 'cpins', faint: false, label: 'pins — a thin wick, a thick stroke close ↔ cost basis, a dot at the close' },
   { style: 'vpt',  faint: false, label: 'profiles over time' },
   { style: 'vpt',  faint: true,  label: 'profiles over time, faded' },
   { style: 'tri',  faint: false, label: 'fish' },
@@ -490,17 +493,17 @@ const VPC_TIP = 0.15;            // the path's weight tapers to nothing over thi
 const VPC_POC_ALPHA = 1;
 // The Monochrome style's click views (a click on a candle steps them).
 const MONO_SET = [
-  { view: 'ohlc',   label: 'OHLC bars' },
   { view: 'hollow', label: 'hollow candles' },
-  { view: 'line',   label: 'close line' },
+  { view: 'diamond', label: 'cost-basis diamonds' },
   { view: 'path',   label: 'OHLC path' },
   { view: 'path',   faint: true, label: 'OHLC path, faded' },
-  { view: 'pins',   label: 'pins — close ↔ cost basis, dot filled above it / a ring below' },
-  { view: 'vol',    label: 'OHLCV bars' },
   { view: 'wave',   label: 'wave + cost-basis dot' },
-  { view: 'diamond', label: 'cost-basis diamonds' },
   { view: 'stream', label: 'modelled tape stream' },
   { view: 'stream', faint: true, label: 'modelled tape stream, faded' },
+  { view: 'pins',   label: 'pins — close ↔ cost basis, dot filled above it / a ring below' },
+  { view: 'line',   label: 'close line' },
+  { view: 'ohlc',   label: 'OHLC bars' },
+  { view: 'vol',    label: 'OHLCV bars' },
 ];
 const MONO_DARK  = '200,200,200';   // the one grey (dark theme)
 const MONO_LIGHT = '60,60,60';      // … light theme
@@ -521,7 +524,7 @@ const MONO_VOL_ALPHA = [0.35, 1];   // … and strength
 const MONO_VOL_LO = 0.5, MONO_VOL_HI = 2;   // relative volume mapped onto those ranges
 const DRAW_STYLE_IDS = [...CANDLE_STYLE_IDS, ...NORMAL_STYLES.map(s => s.id), ...COST_STYLES.map(s => s.id)];
 const CANDLE_STYLE_KEY = 'chartCandleStyle';
-const RIBBON_VIEW_KEY  = 'chartRibbonView';    // its click view: 'lines' (default) → 'stems' → 'pins' → 'plain' → 'color'
+const RIBBON_VIEW_KEY  = 'chartRibbonView';    // its click view: 'stems' (default) → 'lines' → 'plain' → 'color'
 const EQV_AVG_N  = 50;
 const EQV_W_MIN  = 0.12;
 const EQV_W_AVG  = 0.55;
@@ -610,7 +613,7 @@ const TERR_CB_FAINT = 0.35;   // its strength while the candles are faded (a cli
 // 'ctri': the two body triangles' shared base, CTRI_BASE of the slot wide, on
 // the bar's (H + L + C) / 3.
 const CTRI_BASE    = 0.75;
-const CTRI_WICK_W  = 1.5;    // its wick line's width (px), and the body's border (was 2.5: too blocky)
+const CTRI_WICK_W  = 1;      // its wick line's width (px), and the body's border — 1 px on a snapped centre: crisp and sleek (was 1.5, 2.5)
 // 'wave': one cubic per bar (_waveTurns), WAVE_SAMPLES points along it,
 // drawn as a thin line (WAVE_THIN of the slot, held to WAVE_THIN_PX) so the
 // curve's movement reads clearly.
@@ -678,6 +681,7 @@ const RIB2_CLOSE       = 'rgba(240,240,240,0.85)';
 const RIB2_PLAIN_LINE  = true;    // the plain view: a line through the closes in place of the cloud
 const RIB2_LINE        = 'rgba(240,240,240,0.4)';
 const RIB2_LINE_W      = 1.25;
+const RIB_MONO_RGB = '225,228,235';   // Ribbon's lines and plain views: monochrome — one grey-white; the side shown by a filled dot (close above the cost basis) vs a ring (below)
 const RIB2_CB_CIRCLES      = true;   // the plain view: a circle at each close, its radius the close's distance to the cost basis
 const RIB2_CB_CIRCLE_ALPHA = 0.35;   // (white)
 const RIB2_CB_CIRCLE_W     = 1;
@@ -772,6 +776,23 @@ class CandleStylePrimitive {
       for (let k = Math.max(0, i - EQV_AVG_N); k < i; k++) { s += vol(k); n++; }
       return n ? s / n : vol(i);
     };
+    if (cm._candleStyle === 'cbox') {   // plain candles (normal width) + the cost-basis box, its height by volume as on New territory
+      target.useMediaCoordinateSpace(({ context: ctx }) => {
+        const w = _candleBodyWidth(spacing, window.devicePixelRatio || 1);
+        for (let i = from; i <= to; i++) {
+          const b = bars[i];
+          if (b?.open == null) continue;
+          const x = ts.logicalToCoordinate(i);
+          const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
+          const yO = series.priceToCoordinate(b.open), yC = series.priceToCoordinate(b.close);
+          if (x == null || yH == null || yL == null || yO == null || yC == null) continue;
+          _plainCandle(ctx, b, x, yH, yL, yO, yC, w);
+          const a = avgBefore(i);
+          _costBox(ctx, series, b, x, w, a > 0 ? vol(i) / a : 1, cm._faint);
+        }
+      });
+      return;
+    }
     if (cm._candleStyle === 'standard') {   // only while candles are faded (click): plain, wick split around the body
       target.useMediaCoordinateSpace(({ context: ctx }) => {
         const w = _candleBodyWidth(spacing, window.devicePixelRatio || 1);
@@ -789,7 +810,7 @@ class CandleStylePrimitive {
     }
     if (cm._candleStyle === 'mono') {
       const mv = MONO_SET[cm._monoView ?? 0].view;
-      if (mv === 'pins') {   // Ribbon's pins view, in the one grey
+      if (mv === 'pins') {   // Cost basis's pins view, in the one grey
         const volR = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
         this._drawRibbon2(target, bars, from, to, ts, series, { color: true, lines: true, pins: true, mono: isDark() ? MONO_DARK : MONO_LIGHT, volR });
         return;
@@ -844,9 +865,14 @@ class CandleStylePrimitive {
       return;
     }
     if (cm._candleStyle === 'ribbon2') {
-      const view = cm._ribbonView ?? 'lines';   // its click view
+      const view = cm._ribbonView ?? 'stems';   // its click view
       const volR = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
       this._drawRibbon2(target, bars, from, to, ts, series, view === 'plain' ? { volR } : { color: true, lines: view === 'lines' || view === 'stems' || view === 'pins', stems: view === 'stems', pins: view === 'pins', volR });
+      return;
+    }
+    if (cm._candleStyle === 'cpins') {   // Cost basis's pins (moved from Ribbon): teal / red
+      const volR = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
+      this._drawRibbon2(target, bars, from, to, ts, series, { color: true, lines: true, pins: true, volR });
       return;
     }
     if (cm._candleStyle === 'tri') {
@@ -1315,7 +1341,7 @@ function _plainCandle(ctx, b, x, yH, yL, yO, yC, w, wickW = 1) {
  * between bars, filled as one band along the normals so nothing darkens.
  * pts: [{ x, t, i }] at least two. Used by the ribbon's lines view and the
  * new-territory style. */
-function _volCostLine(ctx, pts, volLin) {
+function _volCostLine(ctx, pts, volLin, rgb = RGB_VOLUME) {
   if (pts.length < 2) return;
   const sT = _monoSample(pts.map(p => p.x), pts.map(p => p.t), RIB2_SAMPLES);
   const per = (sT.length - 1) / (pts.length - 1);
@@ -1333,7 +1359,7 @@ function _volCostLine(ctx, pts, volLin) {
   top.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
   for (let k = bot.length - 1; k >= 0; k--) ctx.lineTo(bot[k][0], bot[k][1]);
   ctx.closePath();
-  ctx.fillStyle = `rgba(${RGB_VOLUME},${RIB4_VCB_ALPHA})`; ctx.fill();
+  ctx.fillStyle = `rgba(${rgb},${RIB4_VCB_ALPHA})`; ctx.fill();
 }
 
 CandleStylePrimitive.prototype._drawPlainPlus = function (target, bars, from, to, ts, series, spacing, kind, volR = null, lineW = CTRI_WICK_W) {
@@ -1589,9 +1615,15 @@ CandleStylePrimitive.prototype._drawRibbon2 = function (target, bars, from, to, 
         } else {
           ctx.fillStyle = RIB2_CLOSE;
           if (opts.volR) {   // the plain view: the dot teal / red by close vs cost basis, sized by volume, as the color view's
-            ctx.fillStyle = `rgb(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB})`;
             const g = volG(p);
             rr = Math.max(RIB3_DOT_PX[0], Math.min(RIB3_DOT_PX[1], spacing * (RIB3_DOT_MIN + (RIB3_DOT_MAX - RIB3_DOT_MIN) * g)));
+            // monochrome: filled when the close is above the cost basis, a ring when below
+            if (p.t - p.c < 0) {
+              ctx.strokeStyle = `rgb(${RIB_MONO_RGB})`; ctx.lineWidth = RIB4_RING_W;
+              ctx.beginPath(); ctx.arc(p.x, p.c, Math.max(0.5, rr - RIB4_RING_W / 2), 0, Math.PI * 2); ctx.stroke();
+              continue;
+            }
+            ctx.fillStyle = `rgb(${RIB_MONO_RGB})`;
           }
         }
         ctx.beginPath(); ctx.arc(p.x, p.c, rr, 0, Math.PI * 2); ctx.fill();
@@ -1667,7 +1699,7 @@ CandleStylePrimitive.prototype._ribbonLines = function (ctx, pts, xs, S, sT, sC,
   // the stems view teal / red by control, running through every bar's wick
   if (opts.stems) line(sT, RIB4_CB_ALPHA, RIB4_CB_W);
   else {
-    _volCostLine(ctx, pts, volLin);
+    _volCostLine(ctx, pts, volLin, RIB_MONO_RGB);   // monochrome
   }
   // the closes: a ring each, sized (and strengthened) by volume
   const spacing = (pts[pts.length - 1].x - pts[0].x) / (pts.length - 1);
@@ -1684,7 +1716,14 @@ CandleStylePrimitive.prototype._ribbonLines = function (ctx, pts, xs, S, sT, sC,
       ctx.stroke();
       ctx.lineWidth = RIB4_RING_W;
     }
-    ctx.strokeStyle = `rgba(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB},${Math.min(1, 0.35 + 0.65 * w).toFixed(3)})`;
+    const a = Math.min(1, 0.35 + 0.65 * w).toFixed(3);
+    if (!opts.stems) {   // the lines view, monochrome: a filled dot when the close is above the cost basis, a ring when below
+      ctx.beginPath(); ctx.arc(p.x, p.c, rr, 0, Math.PI * 2);
+      if (p.t - p.c >= 0) { ctx.fillStyle = `rgba(${RIB_MONO_RGB},${a})`; ctx.fill(); }
+      else { ctx.strokeStyle = `rgba(${RIB_MONO_RGB},${a})`; ctx.stroke(); }
+      continue;
+    }
+    ctx.strokeStyle = `rgba(${p.t - p.c >= 0 ? RIB3_UP_RGB : RIB3_DN_RGB},${a})`;
     ctx.beginPath(); ctx.arc(p.x, p.c, rr, 0, Math.PI * 2); ctx.stroke();
   }
 };
@@ -2503,7 +2542,7 @@ export class ChartManager {
     // style's click view at its default — nothing carried over from last time.
     try { for (const k of [CANDLE_STYLE_KEY, TRI_VIEW_KEY, RIBBON_VIEW_KEY, NORMAL_VIEW_KEY]) localStorage.removeItem(k); } catch {}
     this._triView = TRI_ORDER[0];
-    this._ribbonView = 'lines';
+    this._ribbonView = 'stems';
     this._normalView = 0;
     this._waveView = 0;
     this._costView = 0;
@@ -3789,7 +3828,7 @@ export class ChartManager {
    * coloring's span ('vpsplit'): switch it to relative volume ('relvol',
    * out of the Shift+K cycle) and back. True if one was hit. */
   /** Click at chart-local (x, y) on the 'ribbon2' candle style, within a bar's
-   * high–low: step its view (_ribbonView) lines → stems → pins → plain → color, remembered,
+   * high–low: step its view (_ribbonView) stems → lines → plain → color, remembered,
    * with a note on the chart. True if one was hit. */
   /** Click at chart-local (x, y) on the Triangles candle style, within a bar's
    * high–low: its next click view (TRI_VIEW_KEY), remembered, with a note. */
@@ -3816,13 +3855,12 @@ export class ChartManager {
     if (i == null || i > this._curN) return false;
     const yH = this._candles.priceToCoordinate(this._engine._highs[i]), yL = this._candles.priceToCoordinate(this._engine._lows[i]);
     if (yH == null || yL == null || y < yH - 6 || y > yL + 6) return false;
-    const order = ['lines', 'stems', 'pins', 'plain', 'color'];
-    this._ribbonView = order[(order.indexOf(this._ribbonView ?? 'lines') + 1) % order.length];
+    const order = ['stems', 'lines', 'plain', 'color'];
+    this._ribbonView = order[(order.indexOf(this._ribbonView ?? 'stems') + 1) % order.length];
     this.reveal(this._curN);
-    this._toast?.({ lines: 'Ribbon: lines — grey high / low, the cost-basis line and a ring at each close, teal / red',
+    this._toast?.({ lines: 'Ribbon: lines — monochrome: grey high / low, the cost-basis line, and a dot at each close (filled above the cost basis, a ring below)',
                     stems: 'Ribbon: stems — each close a ring with its wick up and down, teal / red, and the cost-basis line through the wicks',
-                    pins: 'Ribbon: pins — no ribbon; each day a thin wick, a thick stroke close ↔ cost basis and a dot at the close, teal / red',
-                    plain: 'Ribbon: plain — the grey glow, a white line through the closes, a white circle from each close to its cost basis, the dot teal / red',
+                    plain: 'Ribbon: plain — monochrome: the grey glow, a white line through the closes, a white circle from each close to its cost basis, the dot filled above the cost basis / a ring below',
                     color: 'Ribbon: zones — teal overbought / red oversold glow, the ribbon and dots by which zone the close leans into, dot size by volume' }[this._ribbonView]);
     return true;
   }
