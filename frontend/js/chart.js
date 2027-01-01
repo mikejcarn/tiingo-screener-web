@@ -393,7 +393,7 @@ export const CANDLE_STYLES = [
   { id: 'standard', label: 'Standard', desc: 'Plain candlesticks' },
   { id: 'tri',      label: 'Cost basis', desc: "Candles built around each bar's cost basis, (high + low + close) / 3 — the price it feeds into every aVWAP — rather than its open and close. A click on a candle steps its views: diamonds (two triangles sharing a base on the cost basis, tipped at the open and the close, a wick line to the high and low) → diamonds, faded → profiles over time (each day's modelled path played out across its slot, open at the left, close at the right, shaded back to its cost basis by its own volume profile) → its faded view → the fish (a head from the cost basis to the extreme it moved toward, a tail fin for the failed counter-push, a crossbar at the close, serifs on a close beyond yesterday's range, ligatures for contained days, bubbles on gap days) → fish, faded → candle profiles (each candle as its own estimated volume profile over its range, from its OHLC and cost basis) → candle profiles, faded" },
   { id: 'wavecb',   label: 'Wave + cost basis', desc: "Each bar as one smooth wave — a single cubic turning exactly at the high and the low, from the open on the slot's left edge to the close on its right — with a dot where it crosses its cost-basis level, sized by the day's volume — (high + low + close) / 3, the price it feeds into every aVWAP — teal on an up day, red on a down day" },
-  { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: OHLC bars (a stick from high to low, a tick left at the open and right at the close) → hollow candles (up days a see-through fill, down days an outline) → a close line over faint high–low sticks → an OHLC path (Wave's tape in one even grey: open → nearer extreme → a pause at the cost basis → the other → close) → pins (Ribbon's pins in grey: close ↔ cost basis, the dot filled above it, a ring below) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average) → the wave with its cost-basis dot (up days' dots filled, down days' rings) → the cost-basis diamonds (up days a see-through fill, down days an outline) → modelled tape stream (Wave's modelled tape as one continuous grey ribbon, thick where the volume sat) → its faded version, to sit under colored indicators." },
+  { id: 'mono',     label: 'Monochrome', desc: "Classic price bars in one neutral grey, so colored indicators stand out on top — no teal / red anywhere (Shift+K colorings don't apply). A click on a candle steps its views: OHLC bars (a stick from high to low, a tick left at the open and right at the close) → hollow candles (up days a see-through fill, down days an outline) → a close line over faint high–low sticks → an OHLC path (Wave's tape in one even grey: open → nearer extreme → a pause at the cost basis → the other → close) → its faded version → pins (Ribbon's pins in grey: close ↔ cost basis, the dot filled above it, a ring below) → OHLCV bars (the OHLC bars, each stick thicker and brighter the more volume the day traded against its 50-bar average) → the wave with its cost-basis dot (up days' dots filled, down days' rings) → the cost-basis diamonds (up days a see-through fill, down days an outline) → modelled tape stream (Wave's modelled tape as one continuous grey ribbon, thick where the volume sat) → its faded version, to sit under colored indicators." },
   { id: 'ribbon2',  label: 'Ribbon', desc: "No separate candles; smooth layers: a glow for the high–low range (brightest at the high and low), a cloud between the close and the cost basis (teal where the close is above it, red below), and a dot at each close. Click it to step its view: lines (the default — thin grey high / low curves, the cost-basis line in faded volume orange, thicker on heavier days, and a ring at each close, teal / red by control, no cloud; ring strength and size by volume) → stems (no grey curves: each day's wick a teal / red line straight up and down from its ring, and the cost-basis line running through every wick; all at one strength, volume in the ring size only) → pins (no ribbon at all: each day a thin wick high to low, a thick stroke from its close to its cost basis, and a filled dot at the close — one size for every day — all teal / red, stronger on heavier days) → plain (grey glow, a faint white line through the closes, dots sized by volume, teal / red by close vs cost basis, and at each close a white circle reaching its cost basis) → zones (a range-trading picture: the glow's upper half a teal overbought zone, its lower half a red oversold zone; the inner close–cost-basis ribbon and the dots in the color of the zone the close leans into, grey at mid-range; dot size by volume)" },
 ];
 const CANDLE_STYLE_IDS = CANDLE_STYLES.map(s => s.id);
@@ -494,6 +494,7 @@ const MONO_SET = [
   { view: 'hollow', label: 'hollow candles' },
   { view: 'line',   label: 'close line' },
   { view: 'path',   label: 'OHLC path' },
+  { view: 'path',   faint: true, label: 'OHLC path, faded' },
   { view: 'pins',   label: 'pins — close ↔ cost basis, dot filled above it / a ring below' },
   { view: 'vol',    label: 'OHLCV bars' },
   { view: 'wave',   label: 'wave + cost-basis dot' },
@@ -796,7 +797,20 @@ class CandleStylePrimitive {
         const grey = bars.map(b => (b?.open == null ? b : { ...b, color: g, borderColor: g, wickColor: g }));
         const vr = i => { const a = avgBefore(i); return a > 0 ? vol(i) / a : 1; };
         if (mv === 'stream') this._drawModelTape(target, grey, from, to, ts, series, spacing, vr);
-        else this._drawWaveLines(target, grey, from, to, ts, series, spacing, vr);
+        else if (!MONO_SET[cm._monoView ?? 0].faint) this._drawWaveLines(target, grey, from, to, ts, series, spacing, vr);
+        else {   // faded: drawn opaque on a layer, then the layer faded as a whole, so the pause over the legs can't double up brighter
+          const solid = `rgb(${isDark() ? MONO_DARK : MONO_LIGHT})`;
+          const opaque = bars.map(b => (b?.open == null ? b : { ...b, color: solid, borderColor: solid, wickColor: solid }));
+          target.useBitmapCoordinateSpace(({ context, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr2 }) => {
+            const cv = this._monoLayer && this._monoLayer.width === bitmapSize.width && this._monoLayer.height === bitmapSize.height
+              ? this._monoLayer : (this._monoLayer = Object.assign(document.createElement('canvas'), { width: bitmapSize.width, height: bitmapSize.height }));
+            const c2 = cv.getContext('2d');
+            c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, cv.width, cv.height); c2.scale(hr, vr2);
+            const layer = { useMediaCoordinateSpace: fn => fn({ context: c2, mediaSize: { width: bitmapSize.width / hr, height: bitmapSize.height / vr2 } }) };
+            this._drawWaveLines(layer, opaque, from, to, ts, series, spacing, vr);
+            context.save(); context.globalAlpha = MONO_STREAM_FAINT; context.drawImage(cv, 0, 0); context.restore();
+          });
+        }
         return;
       }
       if (mv === 'wave' || mv === 'diamond') {   // the color styles' shapes, in the one grey: up days a see-through fill, down days an outline
