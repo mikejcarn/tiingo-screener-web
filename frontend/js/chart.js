@@ -664,7 +664,8 @@ const VMT_STEP = 1.5;         // sample spacing along the path (px)
 const VMT_PATH_SOFT = 0.8;    // the path's corners softened by a Gaussian this many px wide (for the eye only)
 const VMT_BAND_SOFT = 3;      // the ribbon's thickness eased along the stream over this many px, so it swells and narrows fluidly
 const VMT_SPINE = 1;          // a thin spine of the same fill along the path (px), so thin, steep stretches stay visible
-const VMT_ALPHA = 0.7;        // the whole shape's strength
+const VMT_ALPHA = 0.7;
+const VMT_FAINT = 0.3;        // Wave's faded modelled tape: the whole shape's strength × this        // the whole shape's strength
 // 'ribbon2': every series smoothed (monotone cubic through the bar centres,
 // RIB2_SAMPLES points per bar gap); the range as RIB2_GLOW_LAYERS rings from
 // the cost basis out to the high / low, ring g of N at RIB2_GLOW_ALPHA · g / N
@@ -2205,6 +2206,8 @@ CandleStylePrimitive.prototype._drawWaveLines = function (target, bars, from, to
 
 /** Wave's modelled tape (WAVE_SET 'model', VMT_*): the candle-profile model as one continuous ribbon on a volume clock. */
 CandleStylePrimitive.prototype._drawModelTape = function (target, bars, from, to, ts, series, spacing, volR, fade = 1) {
+  const faded = fade === 1 && !!this._cm._faint;   // Wave's faded view (Monochrome passes its own fade, already opaque)
+  if (faded) fade = VMT_FAINT;
   // The whole visible stretch as ONE ribbon: every day's modelled path on its
   // volume clock, joined close → next open, its thickness the chop the
   // trading made at each price — eased along the whole stream so it flows
@@ -2226,8 +2229,11 @@ CandleStylePrimitive.prototype._drawModelTape = function (target, bars, from, to
       const x = ts.logicalToCoordinate(i);
       const yH = series.priceToCoordinate(b.high), yL = series.priceToCoordinate(b.low);
       const { fill, edge } = _shapeColors(b);
-      const color = fill ?? edge;
+      let color = fill ?? edge;
       if (x == null || yH == null || yL == null || !color) { endRun(); continue; }
+      // faded: the color drawn opaque and the whole layer faded instead, so the
+      // spine can't show through a see-through fill as a brighter streak
+      if (faded) color = color.replace(/rgba\((\d+),\s*(\d+),\s*(\d+),[^)]+\)/, 'rgb($1,$2,$3)');
       const W = Math.max(2, spacing * (1 - VMT_GAP)), xl = x - W / 2, R = b.high - b.low;
       const Y = p => series.priceToCoordinate(p);
       const X = [], Yc = [], Hh = [];
